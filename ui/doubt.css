@@ -1,0 +1,48 @@
+.doubt {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 1rem 1.2rem;
+  animation: doubt-in .16s ease-out;
+}
+.doubt-line {
+  font-size: clamp(1.25rem, 3vw, 1.6rem);
+  line-height: 1.85;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+.doubt-line button {
+  font: inherit;
+  letter-spacing: inherit;
+  padding: 0 .12em;
+  border: 0;
+  border-radius: 5px;
+  min-width: 1.6em;
+  background: linear-gradient(transparent 78%, var(--signal) 78% 90%, transparent 90%);
+}
+.doubt-line button:is(.current,:hover) { background: var(--signal) }
+.doubt-tools, .doubt-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.doubt-tools { margin-top: .9rem }
+.doubt-tools .group { margin-left: auto }
+.doubt-options:empty { display: none }
+.doubt-options button { background: var(--paper); border-color: transparent; overflow-wrap: anywhere }
+.doubt-options button:hover { border-color: var(--muted) }
+.doubt-options button:last-child { background: transparent; color: var(--muted) }
+.doubt-accept { color: white; background: var(--ink); padding-inline: 1.35rem }
+.doubt-accept:hover { background: #283656 }
+.doubt textarea, .doubt input {
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  padding: .5rem;
+  font: inherit;
+  color: inherit;
+  min-height: 44px;
+}
+.doubt textarea { display: block; width: 100%; resize: vertical; line-height: 1.35 }
+@keyframes doubt-in { from { opacity: 0; transform: translateY(3px) } }
+@media (prefers-reduced-motion: reduce) { .doubt { animation: none } }

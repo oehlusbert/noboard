@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict'
+import { judge } from './doubt.js'
+let j = judge('You speak French well.', { text: 'you speak french well' })
+assert(j.sure && j.words.length === 4 && j.words[3].text === 'well.')
+j = judge('When Alex had gone', { text: 'when john has gone it rained', alternatives: ['when joan had gone it', 'when alex had gone'] })
+assert.deepEqual(j.words.map(w => w.sure), [true, false, false, true])
+assert.deepEqual(j.words[1].choices, ['John', 'Joan'])
+assert.deepEqual(j.gaps, [{ after: 3, words: 'it rained' }])
+assert(!j.sure)
+assert.deepEqual(judge('was here', { text: 'I was here' }).gaps, [{ after: -1, words: 'I' }])
+assert.equal(judge('', { text: 'x' }).sure, false)
+assert.equal(judge('all guessed', { text: '' }).words.some(w => w.sure), false)
+const many = Array(12).fill({ finger: 1, conf: .9 })
+assert.deepEqual(judge('it is', { text: 'it is' }, many).gaps, [{ after: 1, words: '' }])
+assert(judge('it is', { text: 'it is' }, many.slice(0, 4)).sure)
+console.log('Doubt checks passed')

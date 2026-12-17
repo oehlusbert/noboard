@@ -1,0 +1,14 @@
+{
+  "name": "noboard",
+  "version": "0.1.0",
+  "description": "Type on your bare desk. A webcam watches your hands, the words appear.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node decoder/test.mjs && node read/doubt.test.mjs && node track/point.test.mjs && node track/layout.test.mjs",
+    "mac-helper": "swiftc -O mac/type.swift -o mac/noboard-type"
+  }
+}

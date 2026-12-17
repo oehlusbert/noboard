@@ -1,0 +1,67 @@
+body:has(.pad[open]) { overflow: hidden }
+.pad {
+  --gap: clamp(12px, 2vmin, 32px);
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  padding: var(--gap); border: 0;
+  color: var(--ink); background: var(--paper);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+  font-size: clamp(16px, 1.4vw, 28px);
+}
+.pad[open] { display: grid }
+.pad header, .pad h1, .pad [role=status], .pad footer {
+  display: flex; align-items: center; gap: .65em;
+}
+.pad header { justify-content: space-between }
+.pad h1, .pad strong { font-size: 1.55em; letter-spacing: -.045em; line-height: 1.15 }
+.pad h1 { gap: .35em }
+.pad svg { width: 1.2em; height: 1.2em }
+.pad [role=status] { font-weight: 650; font-variant-numeric: tabular-nums }
+.pad i {
+  width: 16vw; height: .55em;
+  background: linear-gradient(to right, var(--ink) var(--progress), var(--line) 0);
+  mask: repeating-linear-gradient(to right, black 0 calc(var(--step) - 3px), transparent 0 var(--step));
+  border-radius: 1em;
+}
+.pad button { font-size: max(.88em, 15px) }
+.pad kbd { color: var(--muted); font: inherit; font-size: .85em }
+.pad-field {
+  grid-area: 2 / 1;
+  background: radial-gradient(circle, #dce2ed 1px, transparent 1.3px) center / 28px 28px white;
+  box-shadow: inset 0 0 0 1px var(--line);
+  border-radius: 18px;
+}
+.pad canvas {
+  grid-area: 2 / 1 / 4;
+  width: 100%; height: 100%; min-height: 0;
+  background: transparent; border-radius: 0; pointer-events: none;
+  z-index: 1;
+}
+.pad footer { grid-area: 3 / 1; gap: 1.25em; min-height: min(16vh, 12vw) }
+.pad-camera {
+  flex: none; width: min(28vh, 20vw); aspect-ratio: 16/9;
+  border-radius: 12px; background: var(--ink);
+}
+.pad-guide { display: grid }
+.pad-guide p { grid-area: 1 / 1 }
+.pad-guide [aria-hidden] { visibility: hidden }
+.pad p { color: var(--muted); margin: .25em 0 0 }
+.pad dialog {
+  color: inherit; background: white; padding: 2em; border: 0;
+  border-radius: 20px; box-shadow: 0 16px 70px #121a3026;
+  text-align: center;
+}
+.pad dialog::backdrop { background: #121a3055 }
+.pad h2 { font-size: 2.4em; line-height: 1.1; letter-spacing: -.05em; margin: 0 0 .45em }
+.pad dialog button { margin: 1.6em .2em 0; padding-inline: 1.6em; font-size: 1em }
+.pad dialog button:first-of-type { background: var(--signal); border-color: transparent }
+.pad dialog button:first-of-type:hover { background: #f5cf2d }
+@media (max-width: 700px), (max-height: 500px) {
+  .pad { font-size: 14px; --gap: 9px }
+  .pad i, .pad kbd { display: none }
+  .pad footer { gap: .7em; min-height: 8em }
+  .pad-camera { width: min(25vw, 36vh) }
+  .pad h1, .pad strong { font-size: 1.25em }
+  .pad dialog { padding: 1em }
+}

@@ -1,0 +1,129 @@
+:root {
+  color-scheme: light;
+  --ink: #121a30;
+  --muted: #505d76;
+  --paper: #eff2f7;
+  --line: #c9d0dc;
+  --signal: #ffdf58;
+  --focus: #155ad4;
+  font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+main { width: min(1120px, 94vw); margin: 0 auto; padding: 1.4rem 0 2rem }
+h1 { margin: 0; font-size: 1.55rem; line-height: 1.05; letter-spacing: -.05em }
+canvas { display: block; width: 100%; height: auto; border-radius: 14px; background: var(--ink) }
+button, select, input, .drop { color: inherit; font: inherit }
+button, select, .drop, ::file-selector-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  padding: .6rem .9rem;
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  font-size: .92rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color .14s, border-color .14s;
+}
+select { padding-right: .55rem; text-overflow: ellipsis }
+svg { flex: none; vertical-align: middle }
+:is(button,select,.drop):hover, ::file-selector-button:hover { border-color: #8391ac; background-color: #f5f8ff }
+button:disabled, select:disabled { opacity: .56; cursor: default }
+:focus-visible, .drop:focus-within { outline: 3px solid var(--focus); outline-offset: 3px }
+input { accent-color: var(--focus); max-width: 100% }
+input[type=range] { height: 28px; min-width: 48px; margin: 0; cursor: pointer }
+.drop, #drop { border-style: dashed; position: relative }
+.drop input[type=file] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
+.dragover, [data-dragging=true], .drop:hover { background-color: #fff6bf; border-color: var(--ink) }
+.controls, .toolbar, .views, .group, .mast, .brand, .timeline {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .6rem;
+}
+.controls, .toolbar, .mast { justify-content: space-between; gap: 1rem; margin-block: 1.1rem }
+.views { background: #dce2ed; border-radius: 12px; padding: 3px; gap: 2px }
+.views button { background: none; border-color: transparent; padding-inline: 1.05rem }
+button[aria-pressed=true], button.active, .views button[aria-pressed=true] {
+  background: var(--ink); color: white; border-color: var(--ink);
+}
+#record, .record { background: var(--signal); border-color: transparent; color: var(--ink) }
+:is(#record,.record):hover { background: #f5cf2d }
+:is(#record,.record)[aria-pressed=true], .recording #record { background: #af2437; color: white }
+small, .status, #status, output { color: var(--muted); font-size: .88rem }
+.preview { width: min(1200px, 94vw); padding-block: 0 1.2rem }
+.mast { margin-top: 1.35rem }
+.mast label { display: inline-flex; gap: .55rem; align-items: center; font-size: .9rem; color: var(--muted) }
+.mast select { color: var(--ink); background: transparent; min-height: 40px }
+.brand small { margin-left: .4rem; border-left: 1px solid var(--line); padding-left: 1rem }
+.timeline { flex-wrap: nowrap; gap: .9rem; padding: .55rem 0; border-bottom: 1px solid var(--line) }
+.timeline input { flex: 1; accent-color: var(--ink) }
+.timeline output { font-variant-numeric: tabular-nums }
+.timeline button { background: transparent; padding: .4rem; border-color: transparent; min-width: 44px }
+.timeline button:hover { background: #dce2ed }
+.vh { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+@media (max-width: 890px) {
+  .controls, .toolbar { justify-content: center; gap: .75rem }
+  .mast { gap: .7rem }
+}
+@media (max-width: 680px) {
+  .mast { margin-block: .9rem }
+  .mast > .group, .brand { width: 100%; justify-content: space-between }
+  .mast label { font-size: .8rem; gap: .35rem; min-width: 0 }
+  .mast select { font-size: .85rem; max-width: 30vw }
+  .controls > :is(.group,.views) { width: 100%; flex-wrap: nowrap }
+  .controls :is(button,select,.drop) { flex: 1; min-width: 0; padding-inline: .5rem; font-size: .86rem }
+  .timeline { gap: .4rem }
+  canvas { border-radius: 8px }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important }
+}
+
+.workspace { display: grid; grid-template-columns: 32% minmax(0, 1fr); gap: 3%; align-items: start }
+.steps { list-style: none; margin: 0; padding: 0; counter-reset: step }
+.steps li { position: relative; padding-left: 2.8rem; counter-increment: step }
+.steps li::before {
+  content: counter(step);
+  position: absolute; left: 0; top: 6px;
+  width: 2rem; line-height: 2rem; text-align: center;
+  background: #dce2ed; border-radius: 50%; font-weight: 650;
+}
+.steps li:not(:last-child)::after {
+  content: ""; position: absolute; left: 1rem; top: 38px; bottom: -6px; border-left: 1px solid var(--line);
+}
+.steps p { margin: .4rem 0 0; padding-bottom: 1.25rem; font-size: .92rem; color: var(--muted) }
+.steps small { margin-left: .4rem }
+.steps button:disabled { opacity: 1; background: transparent; color: var(--muted) }
+.steps [aria-current]::before { background: var(--ink); color: white }
+.steps [aria-current] button { background: var(--signal); color: var(--ink); border-color: transparent }
+.steps [aria-current] button:hover { background: #f5cf2d }
+.steps li:has(~ [aria-current]) button { background: transparent; color: var(--muted); border-color: transparent }
+.steps li:has(~ [aria-current])::before { content: "✓"; color: var(--muted) }
+.picture { position: relative }
+.setup {
+  position: absolute; inset: 0; display: grid; justify-items: center; align-content: center;
+  gap: 1rem; background: var(--ink); color: var(--paper); border-radius: 14px;
+}
+.setup svg { width: 44%; max-width: 340px }
+.workspace:has(#train:enabled) .setup { display: none }
+.settings { margin: .8rem 0; gap: .6rem 1rem; font-size: .9rem }
+.settings select { max-width: min(32vw, 280px); margin-left: .4rem }
+#hands { margin-left: auto; font-weight: 600 }
+#rate { color: var(--muted); font-size: .88rem }
+details { border-top: 1px solid var(--line) }
+summary { padding: 1rem 0; cursor: pointer; font-weight: 600 }
+details .views { width: fit-content }
+details .group, details .views { margin-bottom: .75rem }
+@media (max-width: 1000px) {
+  .workspace { grid-template-columns: 285px minmax(0, 1fr) }
+  .steps small { font-size: .8rem; margin-left: 0 }
+  .setup { font-size: .85rem; gap: .5rem }
+}
+@media (max-width: 699px) {
+  .workspace { display: block }
+}

@@ -1,0 +1,6 @@
+private/
+data/
+node_modules/
+.DS_Store
+*.log
+mac/noboard-type

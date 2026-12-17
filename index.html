@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page may only talk to where it came from. This also stops the usage report the hand tracking library sends to Google. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121a30'/%3E%3Crect x='8' y='18' width='16' height='4' rx='2' fill='%23ffdf58'/%3E%3C/svg%3E">
+<title>Noboard · Type on your desk</title>
+<link rel="stylesheet" href="ui/style.css">
+<link rel="stylesheet" href="ui/doubt.css">
+<link rel="stylesheet" href="ui/pad.css">
+<style>
+  #prompt { font-size: 1.35rem; font-weight: 550; min-height: 4.2rem; margin: 1rem 0 0; line-height: 1.5 }
+  #prompt .done { color: #8391ac } #prompt .next { background: var(--signal); border-radius: 4px; padding: 0 .12em }
+  [hidden] { display: none !important }
+</style>
+<main class="preview">
+  <header class="mast">
+    <div class="brand"><h1>Noboard</h1><small>Type on your desk with a webcam. Video stays on this computer.</small></div>
+  </header>
+  <div class="workspace">
+    <ol class="steps">
+      <li aria-current="step">
+        <button id="start">Start camera</button>
+        <p>Show both hands on the desk from above. Use “Camera faces me” to turn the picture.</p>
+      </li>
+      <li>
+        <button id="train" aria-pressed="false" disabled>Train</button> <small>About 10 min</small>
+        <p>Type the sentences shown on a real keyboard in view. Noboard learns every 4 sentences.</p>
+      </li>
+      <li>
+        <button id="lessons" aria-pressed="false" disabled>Desk lessons</button> <small>15 to 20 min</small>
+        <p>Move the keyboard away. Type the sentences shown on the bare desk. This helps the most.</p>
+      </li>
+      <li>
+        <button id="type" disabled>Type on desk</button>
+        <p>A short pause ends the sentence. Check it, fix it if needed, then press Accept.</p>
+      </li>
+    </ol>
+    <div>
+      <div class="picture">
+        <canvas id="view" width="1280" height="720" aria-label="Camera view with the typed text" aria-describedby="caption"></canvas>
+        <div class="setup">
+          <svg viewBox="0 0 320 200" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+            <path stroke="#8391ac" d="M146 110v17h-19m47-17v17h19m-66 0h66M22 132h72m132 0h72"/>
+            <rect x="61" y="21" width="198" height="89" rx="8" stroke="#8391ac"/>
+            <path fill="var(--signal)" opacity=".11" stroke="none" d="M160 19 65 165h190Z"/>
+            <path stroke="var(--signal)" stroke-dasharray="4 7" d="m150 34-52 80m72-80 52 80"/>
+            <rect x="137" y="6" width="46" height="24" rx="12" fill="var(--signal)" stroke="var(--signal)"/>
+            <circle cx="160" cy="18" r="7" stroke="var(--ink)"/>
+            <path id="hand" fill="var(--ink)" d="M81 193v-10l-12-29q-2-9 7-7l7 10-2-25q0-10 9-6l4 21-1-26q1-10 10-5l2 30 3-24q4-9 10-2l-2 30 6-16q5-7 10 0l-6 28 12-10q10-4 9 6l-27 26v9"/>
+            <use href="#hand" transform="translate(320 0) scale(-1 1)"/>
+          </svg>
+          Point the camera down at your desk.
+        </div>
+      </div>
+      <p class="vh" id="caption" aria-live="polite"></p>
+      <div id="doubt" style="margin-top:1rem"></div>
+      <p id="prompt" hidden></p>
+      <p id="read" hidden style="margin:.2rem 0 0;color:var(--muted)"></p>
+      <p id="progress" style="margin:.4rem 0 0;font-weight:600"></p>
+      <div class="group settings">
+        <label>Camera <select id="camera"><option value="">Not started</option></select></label>
+        <label><input type="checkbox" id="turn" checked> Camera faces me</label>
+        <span id="hands"></span>
+      </div>
+      <small role="status" id="status"></small>
+    </div>
+  </div>
+  <details>
+    <summary>Extras and settings</summary>
+    <div class="group">
+      <button id="mouse" disabled title="Practice: point with a fist, pinch to click">Mouse</button>
+      <small>Experimental. Point with a fist and pinch to click.</small>
+    </div>
+    <div class="views" role="group" aria-label="View">
+      <button id="clean" aria-pressed="false">Clean</button><button id="keys" aria-pressed="true">Keys</button>
+    </div>
+    <div class="group">
+      <label class="drop">Load practice<input type="file" id="load" accept=".json" multiple aria-label="Load practice file"></label>
+      <button id="save" title="Finger positions and key presses only, no video">Save data</button>
+      <button id="reset" disabled>Clear text</button>
+      <button id="forget">Forget my practice</button>
+      <button id="record" aria-pressed="false" disabled>Record</button>
+    </div>
+    <span id="rate"></span>
+    <div class="group" style="margin:0 0 .6rem;font-size:.9rem;gap:1.2rem">
+      <label hidden><input type="checkbox" id="into"> Type accepted sentences into another app (Mac)</label> <span id="goal" style="color:var(--muted)"></span>
+      <label hidden title="Sends the taps of each finished sentence to GPT-6.3 Astra through your Codex login. Off: only the small model in this page."><input type="checkbox" id="astra"> Better reading after each sentence (Codex)</label>
+    </div>
+    <label style="display:flex;gap:.6rem;align-items:center;margin:0 0 .5rem;color:var(--muted);font-size:.9rem">Names and words you use <input id="vocabulary" maxlength="300" placeholder="names, brands, places" style="flex:1;padding:.5rem .7rem;border:1px solid var(--line);border-radius:10px;background:white;color:var(--ink)"></label>
+  </details>
+</main>
+<script type="module" src="app.js"></script>
+</html>
