@@ -41,6 +41,8 @@ One person so far, one desk, one Logitech C920 at 30 pictures a second, about 40
 
 Sentences the lesson could not follow are not in there, so this is a little kind. On a harder set with fast typing and music it was 76 % with Astra. More in [docs/findings.md](docs/findings.md).
 
+**Local reader (new)** is a small neural reader trained on your own typing. The trainer is not in the repository yet, so the choice only shows up when there are weights for your camera. The result so far is one person, one desk: on 28 desk sentences (240 words) it had not seen, it got 209 words right (87.1 %). GPT-6.3 Astra on the same taps got 208 (86.7 %), the earlier local reader 171 (71.3 %).
+
 With Better reading on, it marks the words it is not sure about. It can still leave a word out without noticing, so read a sentence before you use it. English only, QWERTY or QWERTZ.
 
 ## What leaves your computer
@@ -49,13 +51,29 @@ The video never does. Finger positions and practice stay in your browser, and **
 
 **Better reading** is off until you switch it on. It needs the [Codex CLI](https://github.com/openai/codex) signed in on your computer, and sends the list of taps (time, position, finger), the sentences before it and your own word list to OpenAI. It uses your own plan, one small request per sentence. The request gets no tools, so it cannot open your files. While it is on and you are typing on the desk, do not type passwords in view of the camera.
 
+Air lessons and the local reader run in your browser and send nothing. The desk camera helper stays on your Mac.
+
 The hand tracking library would send a usage report to Google. The page blocks that.
+
+## Cameras on a Mac
+
+Besides a webcam above the desk you can use the MacBook's own camera:
+
+- **The lid camera.** The picture is shown upright.
+- **Desk View**, if Chrome lists it. If not, open the Desk View app and choose **Desk View window**, then keep that window the same size.
+- **MacBook desk camera.** This needs the local server and `npm run mac-helper` (see below). It streams Desk View to the page without a share dialog.
+
+## Air mode
+
+With a camera that faces you, choose **Hands in the air**, raise both hands with the palms to the camera and do **Air lessons**. A ghost keyboard sits on your hands and shows the next key. For now air mode is a recorder: it cannot read what you type in the air yet. **Type in the air** needs a trained air reader, and no air reader or trainer is in the repository. It only asks for one when the page runs from `node server.mjs`.
 
 ## Typing into other apps (Mac)
 
 ```
 npm run mac-helper
 ```
+
+This also builds the desk camera helper, which streams the MacBook Desk View camera to the page over 127.0.0.1 only. Frames never leave the Mac, and after a server restart the camera picker lists **MacBook desk camera**.
 
 Restart the server, tick **Type accepted sentences into another app** and allow it under System Settings, Privacy & Security, Accessibility. Text goes into an app only after you press Accept. It never presses Return, Tab or a shortcut.
 

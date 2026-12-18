@@ -118,7 +118,7 @@ function captions(c,state,reduced) {
   c.font=font(size)
   const lines=wrap(c,text,width-2*x-2*pad-20*scale)
   const keysOn = view==='keys' && tracking && quad
-  const ceiling = keysOn ? Math.min(quad(-.5,-.5).y,quad(11.25,-.5).y) : height*.52
+  const ceiling = keysOn ? Math.min(quad(-.5,-.5).y,quad(11.25,-.5).y,quad(-.5,3.5).y,quad(11.25,3.5).y) : height*.52
   const available = Math.max(1,Math.min(3,Math.floor((ceiling-top-10*scale)/step)))
   const visible=lines.slice(-available)
   let y=top

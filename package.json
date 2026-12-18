@@ -1,6 +1,6 @@
 {
   "name": "noboard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Type on your bare desk. A webcam watches your hands, the words appear.",
   "type": "module",
   "private": true,
@@ -8,7 +8,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node decoder/test.mjs && node read/doubt.test.mjs && node track/point.test.mjs && node track/layout.test.mjs",
-    "mac-helper": "swiftc -O mac/type.swift -o mac/noboard-type && clang -O2 mac/focus.c -o mac/noboard-focus -framework IOKit -framework CoreFoundation"
+    "test": "node decoder/test.mjs && node read/doubt.test.mjs && node track/point.test.mjs && node track/layout.test.mjs && node track/borrow.test.mjs && node train/air.test.mjs && node ui/airkeys.test.mjs && node test/air-type.test.mjs && node test/save.test.mjs",
+    "mac-helper": "swiftc -O mac/type.swift -o mac/noboard-type && clang -O2 mac/focus.c -o mac/noboard-focus -framework IOKit -framework CoreFoundation && swiftc -O mac/desk.swift -o mac/noboard-desk"
   }
 }

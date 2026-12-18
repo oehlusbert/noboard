@@ -1,15 +1,21 @@
 import { FilesetResolver, HandLandmarker } from './vendor/mp/package/vision_bundle.mjs'
 import { createDetector, guessKeyboard, project, swapYZ, align, reached } from './track/learn.js'
+import { restShape, stillTogether } from './track/borrow.js'
 import { createDecoder } from './decoder/index.js'
+import { readSession } from './neural/index.js'
+import { watchLocalReader } from './ui/local-reader.js'
 import { byChar } from './decoder/layout.js'
 import { createRenderer } from './ui/renderer.js'
+import { createAirKeys, createGuide, drawAirKeys } from './ui/airkeys.js'
 import { judge } from './read/doubt.js'
 import { createDoubt } from './ui/doubt.js'
+import { createAirType } from './ui/air-type.js'
 import { createPad } from './ui/pad.js'
 import { createPointer, feel } from './track/point.js'
 import { createRound } from './track/targets.js'
 import { createSwipe } from './track/swipe.js'
-import { addRounds, allRounds, fits, forget } from './train/store.js'
+import { addNewRounds, addRound, addRounds, fits, practiceBlob, forget, isRound, practiceInfo, removeRound, sources, summary,
+  airRound, HELD_OUT, twoLargest } from './train/store.js'
 
 const $ = id => document.getElementById(id), rest = ms => new Promise(r => setTimeout(r, ms))
 const STORE = 'noboard-model-4', PER_ROUND = 4, STILL_EVERY = 8, STILL_MS = 8000
@@ -20,16 +26,28 @@ const frame = document.createElement('canvas'), fc = frame.getContext('2d')
 const renderer = createRenderer($('view'))
 const say = text => { $('status').textContent = text }
 
+let neural = null
 let landmarker, decoder, model, detector, mode = 'off', view = 'keys'
-let camera = '', spare                                  // name of the running camera, and the copy of its track that pump() reads
+let camera = '', cameraSize = '', spare                                  // name of the running camera, and the copy of its track that pump() reads
+let borrow, other, home, imported = []
 let now_ = 0, guess, practice, round, keysLearned = 0
 let lastTap, parts = [], taps = [], result = { text: '', words: [] }, lastSides = {}, swapped = false
 
 // A quick wipe to the left deletes: the last word while typing, the whole try in a desk lesson.
 const swipe = createSwipe(); let wiped = -Infinity    // taps up to here belong to the wiping hand
 let deskPractised = false
+let inAir = false
+let airKeys
+const showKeys = $('airKeys')
+showKeys.checked = localStorage.getItem('noboard-air-keys') !== 'off'
+showKeys.onchange = () => {
+  localStorage.setItem('noboard-air-keys', showKeys.checked ? 'on' : 'off')
+  showKeys.blur() // Space controls the take again after toggling the keyboard.
+}
 function markStep() {
-  const id = mode === 'off' ? 'start' : mode === 'train' ? (practice.desk ? 'lessons' : 'train')
+  const offer = !inAir && mode === 'idle' && !learning && !model && other && sources(other, camera).length
+  $('borrowBox').hidden = $('train').disabled || mode !== 'home' && !offer
+  const id = mode === 'off' ? 'start' : inAir ? 'air' : mode === 'train' ? (practice.desk ? 'lessons' : 'train')
     : mode === 'type' || deskPractised && model ? 'type' : model ? 'lessons' : 'train'
   document.querySelector('.steps [aria-current]')?.removeAttribute('aria-current')
   $(id).parentElement.setAttribute('aria-current', 'step')
@@ -59,61 +77,200 @@ async function holdFocus(again) {
   $('focus').disabled = false
 }
 
+let capture
+const stopped = 'The desk camera stopped. Press Start camera to start it again.'
+const unavailable = 'The Desk View camera could not be opened. Is the lid open and Desk View available on this Mac?'
+
+async function readDesk(signal, receive) {
+  const response = await fetch('desk', { signal })
+  if (!response.ok) throw Error(response.status === 503 ? unavailable : stopped)
+  const reader = response.body.getReader()
+  let header = '', jpeg, used, time
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) throw Error(stopped)
+    let i = 0
+    while (i < value.length) {
+      if (!jpeg) {
+        header += String.fromCharCode(value[i++])
+        if (header.length > 1024) throw Error(stopped)
+        if (!header.endsWith('\r\n\r\n')) continue
+        const length = +/Content-Length: (\d+)/i.exec(header)?.[1]
+        time = +/X-Capture-Time: ([\d.]+)/i.exec(header)?.[1]
+        if (!length || length > 8000000 || !Number.isFinite(time)) throw Error(stopped)
+        jpeg = new Uint8Array(length); used = 0; header = ''
+      }
+      const n = Math.min(value.length - i, jpeg.length - used)
+      jpeg.set(value.subarray(i, i + n), used); used += n; i += n
+      if (used === jpeg.length) { receive(jpeg, time); jpeg = null }
+    }
+  }
+}
+
+function openDesk(signal) {
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d')
+  const first = Promise.withResolvers()
+  let stream, track, pending, busy = false
+  const timer = setTimeout(() => failed(new Error(unavailable)), 10000)
+  signal.onabort = () => { clearTimeout(timer); track?.stop(); first.resolve(null) }
+  function failed(e) {
+    if (signal.aborted) return
+    halt()
+    say(e.message === unavailable ? unavailable : stopped)
+  }
+  async function draw() {
+    busy = true
+    while (pending && !signal.aborted) {
+      const { jpeg, time } = pending; pending = null
+      const image = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' }))
+      try {
+        if (signal.aborted) return
+        const initial = !stream
+        if (initial) {
+          canvas.width = image.width; canvas.height = image.height
+          stream = canvas.captureStream(0); track = stream.getVideoTracks()[0]
+        }
+        ctx.drawImage(image, 0, 0)
+        delay += (Date.now() - time - delay) * .05
+        track.requestFrame()
+        if (initial) { clearTimeout(timer); first.resolve(stream) }
+      } finally { image.close() }
+    }
+    busy = false
+  }
+  readDesk(signal, (jpeg, time) => {
+    pending = { jpeg, time }                             // only the newest picture waits for decoding
+    if (!busy) draw().catch(failed)
+  }).catch(failed)
+  return first.promise
+}
+
 async function start() {
-  $('start').disabled = true
+  halt()
+  $('start').disabled = $('pose').disabled = true
+  const id = $('camera').value, win = id === WINDOW, desk = id === DESK
+  capture = new AbortController()
+  const { signal } = capture
   try {
+    // Ask for window sharing right after the click, before loading hand tracking.
+    const stream = desk ? await openDesk(signal)
+      : win ? await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false })
+      : await navigator.mediaDevices.getUserMedia({ video: {
+      ...(id && { deviceId: { exact: id } }), width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } })
+    if (signal.aborted) { stream?.getTracks().forEach(t => t.stop()); return }
+    video.srcObject = stream
     say('Loading hand tracking…')
     decoder ??= await createDecoder()
     if (!landmarker) {
       const files = await FilesetResolver.forVisionTasks('vendor/mp/package/wasm')
       landmarker = await HandLandmarker.createFromOptions(files, {
         baseOptions: { modelAssetPath: 'vendor/hand_landmarker.task', delegate: 'GPU' },
-        runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .2, minTrackingConfidence: .4 })
+        runningMode: 'VIDEO', numHands: 4, minHandDetectionConfidence: .2, minTrackingConfidence: .4 })
     }
-    video.srcObject?.getTracks().forEach(t => t.stop()); spare?.stop()
-    const id = $('camera').value
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: {
-      ...(id && { deviceId: { exact: id } }), width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } })
+    signal.throwIfAborted()
     await video.play()
+    signal.throwIfAborted()
     const track = video.srcObject.getVideoTracks()[0]; spare = track.clone(); pump(spare)
-    track.onended = async () => { await halt(); say(`The camera went away. Connect it again, then press Start camera.`) }
-    await listCameras(track.getSettings?.().deviceId)
-    await useCamera(track.label, [video.videoWidth, video.videoHeight])
+    track.onended = () => {
+      if (signal.aborted) return
+      halt()
+      say(desk ? stopped : win ? 'The Desk View window is no longer shared. Press Start camera to share it again.' : `The camera went away. Connect it again, then press Start camera.`)
+    }
+    await listCameras(desk || win ? id : track.getSettings?.().deviceId)
+    signal.throwIfAborted()
+    const size = [video.videoWidth, video.videoHeight]
+    await useCamera(desk || win ? id : track.label, size)
+    if (signal.aborted) return
+    watchLocalReader(camera, size, signal, reader => { neural = reader })
     if (mode === 'off') { mode = 'idle'; video.requestVideoFrameCallback(onFrame) }
-    $('train').disabled = $('record').disabled = $('mouse').disabled = false
+    $('record').disabled = $('mouse').disabled = false
     holdFocus()
-    $('type').disabled = $('lessons').disabled = !model
-    markStep()
-    const s = track.getSettings?.() ?? {}
-    say(`${track.label || 'Camera'}: ${s.width}×${s.height}, set to ${Math.round(s.frameRate || 0)} pictures a second. ` +
-      (model ? 'Ready. Press Train to practise, or Type on desk.' : learning ? 'Learning from your saved practice.' : 'New camera: put your keyboard in view and press Train.'))
+    cameraReady(track, desk)
   } catch (e) {
-    say(e.name === 'NotAllowedError' ? 'Camera access was refused. Allow it in the address bar, then start again.'
+    if (signal.aborted) return
+    halt()
+    say(e.name === 'NotAllowedError' && $('camera').value === WINDOW ? 'The Desk View window was not shared. Press Start camera and pick it. If macOS asks, allow Chrome under Screen Recording, then restart Chrome.'
+      : e.name === 'NotAllowedError' ? 'Camera access was refused. Allow it in the address bar, then start again.'
       : e.name === 'OverconstrainedError' ? 'That camera is not there any more. Pick another one.' : `Camera or tracking failed: ${e.message}`)
-  }
-  $('start').disabled = false
+  } finally { if (!signal.aborted) $('start').disabled = $('pose').disabled = false }
+}
+
+function cameraReady(track, desk) {
+  $('train').disabled = inAir
+  $('type').disabled = $('lessons').disabled = inAir || !model
+  $('air').disabled = !inAir
+  airType.camera(inAir ? camera : null)
+  markStep()
+  if (inAir) return say('Hands in the air. Press Air lessons to record sentences.')
+  const s = track.getSettings?.() ?? {}
+  say((desk ? `${DESK}: ${video.videoWidth}×${video.videoHeight}. ` : `${track.label || 'Camera'}: ${s.width}×${s.height}, set to ${Math.round(s.frameRate || 0)} pictures a second. `) +
+    (model?.borrowed ? 'Ready for Desk lessons.' : model ? 'Ready. Press Train to practise, or Type on desk.'
+      : !$('borrowBox').hidden ? 'Start from your practice in step 2. You can leave the keyboard out of view.'
+      : learning ? 'Learning from your saved practice.' : desk ? 'Use Load practice in Extras and settings to bring in practice from another camera.'
+      : 'New camera: put your keyboard in view and press Train.'))
+}
+
+const poseKey = name => `noboard-pose|${name}`
+function showPose() {
+  const name = $('camera').selectedOptions[0]?.text ?? ''
+  $('pose').hidden = !lid(name)
+  $('pose').value = lid(name) && localStorage.getItem(poseKey(name)) !== 'desk' ? 'air' : 'desk'
+  const air = $('pose').value === 'air'
+  $('setupHint').textContent = air ? 'Face the camera and raise both hands.' : 'Point the camera down at your desk.'
+  $('turn').parentElement.hidden = $('deskHint').hidden = air
+  $('air').parentElement.hidden = $('airHint').hidden = !air
+  for (const id of ['train', 'lessons', 'type']) $(id).parentElement.hidden = air
 }
 
 async function listCameras(active = $('camera').value) {
   const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.label)
   const last = localStorage.getItem('noboard-camera')
   if (active) localStorage.setItem('noboard-camera', active)
-  if (cams.length) $('camera').replaceChildren(...cams.map(d => new Option(d.label, d.deviceId, false, d.deviceId === (active || last))))
+  cams.sort((a, b) => deskView(b.label) - deskView(a.label))      // Desk View first: it sees the desk from above
+  const opts = cams.map(d => new Option(d.label, d.deviceId, false, d.deviceId === (active || last)))
+  if (hasDesk) opts.unshift(new Option(DESK, DESK, false, DESK === (active || last)))
+  if (navigator.mediaDevices.getDisplayMedia && /Mac/.test(navigator.platform)) opts.push(new Option(WINDOW, WINDOW, false, WINDOW === (active || last)))
+  $('camera').replaceChildren(...(hasDesk || cams.length ? [] : [new Option('Not started', '')]), ...opts)
+  showPose()
+  $('deskhelp').hidden = hasDesk || !cams.length || !/Mac/.test(navigator.platform) || cams.some(d => deskView(d.label))
 }
 const shelf = name => name ? `${STORE}|${name}` : STORE
+const borrowKey = () => `noboard-borrow|${camera}|${cameraSize}`
 function stored(name) {
   try { const m = JSON.parse(localStorage.getItem(shelf(name))); return m?.version === 4 ? m : undefined } catch { }
 }
-async function useCamera(name, size) {
-  if (name === camera && model?.size.join() === size.join()) return
-  camera = name; detector = undefined; pendingModel = false; model = stored(name)
-  if (model?.size.join() !== size.join()) model = undefined
-  const rounds = await allRounds().catch(() => []), swap = !!(model ?? rounds.at(-1))?.swapped
-  deskPractised = rounds.some(r => r.desk && fits(r, camera, size))
+async function useCamera(label, size) {
+  const wasAir = inAir
+  inAir = lid(label) && $('pose').value === 'air'
+  if (inAir) airKeys = createAirKeys()
+  if (wasAir !== inAir) lastSides = {}
+  const name = inAir ? `${label} (air)` : label
+  const current = capture, matches = r => fits(r, name, size)
+  if (name === camera && model?.size.join() === size.join() && !imported.some(matches)) return
+  camera = name; cameraSize = size.join(); detector = model = undefined; pendingModel = false
+  borrow = other = practice = undefined
+  const rounds = await practiceInfo().catch(() => [])
+  if (!capture || capture !== current || name !== camera || size.join() !== cameraSize) return
+  const fresh = imported.findLast(matches), mine = rounds.findLast(matches)
+  if (!inAir) {
+    model = stored(name)
+    if (model?.size.join() !== size.join()) model = undefined
+    try { borrow = JSON.parse(localStorage.getItem(borrowKey())) } catch { }
+  }
+  const swap = !!(fresh ?? model ?? mine ?? rounds.findLast(r => !r.air))?.swapped
+  deskPractised = rounds.some(r => r.desk && matches(r))
   if (swap !== swapped) { swapYZ(); swapped = swap }
   keysLearned = model?.presses ?? 0; $('progress').textContent = ''
-  if (model) { $('turn').checked = model.turned; showProgress() }
-  else if (rounds.some(r => fits(r, camera, size))) learn(size)
+  if (inAir) {
+    airCount = airMs = 0
+    return countAir(rounds)
+  }
+  // A lid camera always faces you; Desk View is already straightened and seen from your side, like a camera above.
+  const fixed = deskView(name) ? false : lid(name) ? true : null
+  if (fixed !== null) $('turn').checked = fixed
+  if (model) { $('turn').checked = fixed ?? model.turned; showProgress() }
+  if (fresh || !model && mine) learn(size)
+  else if (!model) other = rounds
 }
 
 // What the camera gives and what the hand tracking really reaches, over the last two seconds.
@@ -129,8 +286,8 @@ function showRate(t, meta, ms) {
 function readHands(w, h) {
   const seen = landmarker.detectForVideo(frame, performance.now()), short = v => Math.round(v * 1e4) / 1e4
   // Depth is saved next to the flat points, so practice from above can later be turned into another camera angle.
-  const both = seen.landmarks.map((l, i) => ({ p: l.map(q => [q.x * w, q.y * h]), z: l.map(q => short(q.z)), m: seen.worldLandmarks?.[i]?.map(q => [short(q.x), short(q.y), short(q.z)]) }))
-    .sort((a, b) => a.p[9][0] - b.p[9][0]), found = both.map(b => b.p)
+  const both = twoLargest(seen.landmarks.map((l, i) => ({ p: l.map(q => [q.x * w, q.y * h]), z: l.map(q => short(q.z)), m: seen.worldLandmarks?.[i]?.map(q => [short(q.x), short(q.y), short(q.z)]) })))
+  const found = both.map(b => b.p)
   let sides = ['L', 'R']
   if (found.length === 1) {                             // one hand visible: it is the one last seen nearest to here
     const d = s => lastSides[s] === undefined ? Infinity : Math.abs(lastSides[s] - found[0][9][0])
@@ -145,9 +302,9 @@ function readHands(w, h) {
 let delay = 60                                          // ms from capture to arrival, learned while the page is visible
 function onFrame(now, meta) {
   video.requestVideoFrameCallback(onFrame)
-  if (meta.captureTime) delay += (performance.now() - meta.captureTime - delay) * .05
+  if (camera !== DESK && meta.captureTime) delay += (performance.now() - meta.captureTime - delay) * .05
   if (document.hidden) return
-  const t = meta.captureTime ?? now, from = performance.now()
+  const t = camera === DESK ? performance.now() - delay : meta.captureTime ?? now, from = performance.now()
   frameIn(video, t); showRate(t, meta, performance.now() - from)
 }
 async function pump(track) {
@@ -165,10 +322,14 @@ function frameIn(source, t) {
   if (!w) return
   if (frame.width !== w || frame.height !== h) { frame.width = w; frame.height = h }
   fc.save()
-  if ($('turn').checked) { fc.translate(w, h); fc.rotate(Math.PI) }
+  if (inAir) { fc.translate(w, 0); fc.scale(-1, 1) }
+  else if ($('turn').checked) { fc.translate(w, h); fc.rotate(Math.PI) }
   fc.drawImage(source, 0, 0); fc.restore()
   const hands = readHands(w, h)
   now_ = t
+  if (mode === 'air') airLesson.take?.frames.push({ t, hands })
+  if (mode === 'airtype') airType.frame(t, hands)
+  if (mode === 'home') homeFrame(t, hands)
   if (mode === 'train') trainFrame(t, hands)
   if (mode === 'mouse') return mouseFrame(t, hands)
   if (mode === 'type') {
@@ -181,7 +342,10 @@ function frameIn(source, t) {
     session ??= { size: [w, h], video: null, videoStart: t, frames: [], taps: [], steps: [], desk }
     session.frames.push({ t, hands, desk })           // the keyboard follows the hands, so it is stored per frame
     if (fresh.length) {
-      taps.push(...fresh); result = decoder.decode(taps, { context: done() })
+      taps.push(...fresh)
+      try {
+        result = readSession(taps[0]?.t <= wiped || !$('local').checked ? null : neural, decoder, session.frames, taps, done()); if (!result.text && taps.length) throw 0
+      } catch { result = decoder.decode(taps, { context: done() }) }
       $('caption').textContent = text()
       session.taps.push(...fresh)
       step(t)
@@ -191,21 +355,33 @@ function frameIn(source, t) {
     if (solid.length && t - solid.at(-1).t > 1600 || taps.length > 200) closeSentence()
   }
   if (document.hidden) return                             // nobody is looking: no drawing
-  const fitted = mode === 'type' ? null : guessKeyboard(hands)
+  const fitted = inAir || mode === 'type' ? null : guessKeyboard(hands)
   if (fitted) guess = guess ? Object.fromEntries(Object.entries(fitted).map(([k, v]) => [k, guess[k] + (v - guess[k]) * .25])) : fitted
   const tracking = mode !== 'off'
-  renderer.draw({ t, source: frame, width: w, height: h, view, tracking, taps, words: result.words,
-    text: mode === 'type' || mode === 'idle' ? text() : '',
-    quad: mode === 'type' ? detector.quad : guess && hands.length ? (x, y) => project(guess, x, y) : null,
-    tips: hands.flatMap(q => [4, 8, 12, 16, 20].map((k, finger) => ({ x: q.p[k][0], y: q.p[k][1], hand: q.side, finger }))) })
-  showHands(hands, w)
+  // Only desk typing with a lid camera needs the turned points mapped back onto the upright video.
+  const back = !inAir && $('turn').checked && lid(camera), show = back ? p => ({ ...p, x: w - p.x, y: h - p.y }) : p => p
+  const quad = inAir ? null : mode === 'type' ? detector.quad : guess && hands.length ? (x, y) => project(guess, x, y) : null
+  renderer.draw({ t, source: back ? source : frame, width: w, height: h, view, tracking, taps, words: result.words,
+    text: mode === 'airtype' ? airType.text : mode === 'type' || mode === 'idle' ? text() : '',
+    quad: quad && ((x, y) => show(quad(x, y))),
+    tips: hands.flatMap(q => [4, 8, 12, 16, 20].map((k, finger) => show({ x: q.p[k][0], y: q.p[k][1], hand: q.side, finger }))) })
+  showHands(hands, w, show, t)
 }
+// ponytail: known by name; a lid camera whose name does not match is shown turned, as before.
+const DESK = 'MacBook desk camera'
+const WINDOW = 'Desk View window'                       // the shared Desk View app window, kept as one camera name
+const deskView = name => name === DESK || /Desk View/i.test(name)
+const lid = name => !deskView(name) && /FaceTime|MacBook|Built-in/i.test(name)
 
 // You need to see whether your fingers are found, also while no keyboard can be drawn.
-function showHands(hands, w) {
+function showHands(hands, w, show, t) {
   const c = $('view').getContext('2d'), u = w / 1280
+  const keyboard = inAir && showKeys.checked
+  const next = mode === 'air' && airLesson.take && t >= airLesson.take.t0 ? airLesson.guide(t, hands) : undefined
+  if (keyboard) drawAirKeys(c, airKeys(t, hands), hands, next)
   c.lineWidth = 3 * u; c.strokeStyle = '#121a30'; c.fillStyle = '#fbfcff'
-  for (const { p } of hands) for (const k of [4, 8, 12, 16, 20]) { c.beginPath(); c.arc(p[k][0], p[k][1], 8 * u, 0, Math.PI * 2); c.fill(); c.stroke() }
+  const tips = keyboard ? [4] : [4, 8, 12, 16, 20] // Keep the home letters readable.
+  for (const { p } of hands) for (const k of tips) { const q = show({ x: p[k][0], y: p[k][1] }); c.beginPath(); c.arc(q.x, q.y, 8 * u, 0, Math.PI * 2); c.fill(); c.stroke() }
   const seen = `${hands.length} of 2 hands seen`
   if ($('hands').textContent !== seen) $('hands').textContent = seen
 }
@@ -268,8 +444,10 @@ function review(part, judged) {
 }
 const plain = t => ({ words: t.split(/\s+/).filter(Boolean).map(text => ({ text, sure: true, choices: [] })), gaps: [] })
 // Opened from server.mjs, the page can also ask the Codex CLI and type into other apps. From any other web server it does neither.
-let reader = false, lens = false
+let reader = false, lens = false, hasDesk = false
 fetch('can').then(r => r.ok ? r.json() : {}).catch(() => ({})).then(can => {
+  hasDesk = !!can.desk
+  if (hasDesk) { $('deskhelp').hidden = true; listCameras(camera ? $('camera').value : '').catch(() => {}) }
   reader = !!can.read; lens = !!can.focus; $('astra').closest('label').hidden = !can.read; $('into').closest('label').hidden = !can.type
 })
 let era = 0, inTurn = Promise.resolve()                 // answers from before "Clear text" are dropped, the others keep the order of typing
@@ -299,27 +477,38 @@ const sentences = fetch('train/sentences.txt').then(r => r.text()).then(t => t.t
 const worker = new Worker('train/worker.js', { type: 'module' })
 let learning = false, waiting = false, pendingModel
 
-function learn(size) {
-  if (learning) { waiting = size; return }
+function learn(size, calibration = borrow) {
+  if (inAir) return
+  if (learning) { waiting = { size, camera, calibration }; return }
   learning = true; $('progress').textContent = 'Learning…'
-  worker.postMessage({ size, swapped, camera })
+  $('borrowBox').hidden = true
+  worker.postMessage({ size, swapped, camera, borrow: calibration })
 }
 worker.onmessage = ({ data }) => {
-  learning = false
-  const live = mode !== 'off' && frame.width ? [frame.width, frame.height].join() : null
-  if (data.camera !== camera || data.model && live && data.model.size.join() !== live) { /* the camera was changed meanwhile */ }
-  else if (data.error) $('progress').textContent = `Not learned yet: ${data.error}`
+  const active = job => job.camera === camera && job.size.join() === cameraSize
+  const next = waiting && active(waiting) ? waiting : null
+  learning = waiting = false
+  if (!active(data)) { /* the camera was changed meanwhile */ }
+  else if (data.error) { $('progress').textContent = `Not learned yet: ${data.error}`; if (other) say(data.error) }
   else {
     model = { ...data.model, turned: $('turn').checked }; pendingModel = true; keysLearned = model.presses
-    try { localStorage.setItem(shelf(camera), JSON.stringify(model)) } catch { /* storage full or private window: works until the page closes */ }
-    $('type').disabled = $('lessons').disabled = mode === 'off'
-    markStep()
+    borrow = data.borrow; other = undefined
+    try {
+      if (borrow) localStorage.setItem(borrowKey(), JSON.stringify(borrow))
+      else localStorage.removeItem(borrowKey())
+      localStorage.setItem(shelf(camera), JSON.stringify(model))
+    } catch { /* storage full or private window: works until the page closes */ }
+    if (!next) imported = imported.filter(r => !fits(r, camera, data.size))
+    $('type').disabled = $('lessons').disabled = $('train').disabled
     showProgress()
-    if (mode !== 'train') say(`Learned from ${keysLearned} keys. Train more, or take the keyboard away and press Type on desk.`)
+    const source = borrow?.from[0]?.camera || 'another camera'
+    if (mode !== 'train') say(model.borrowed ? `Started from your practice with ${source}. Press Desk lessons to teach it this camera.`
+      : `Learned from ${keysLearned} keys. Train more, or take the keyboard away and press Type on desk.`)
   }
-  if (waiting) { const s = waiting; waiting = false; learn(s) }
+  if (next) learn(next.size, next.calibration)
+  markStep()
 }
-worker.onerror = e => { learning = false; $('progress').textContent = `Learning failed: ${e.message}` }
+worker.onerror = e => { learning = waiting = false; markStep(); $('progress').textContent = `Learning failed: ${e.message}` }
 
 const words = s => s.toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean)
 function wordsRight(truth, read) {
@@ -330,6 +519,7 @@ function wordsRight(truth, read) {
 function showProgress() {
   const s = practice?.scores ?? [], last = s.slice(-10), mean = a => Math.round(100 * a.reduce((x, y) => x + y, 0) / a.length)
   $('progress').textContent = [`${keysLearned.toLocaleString('en')} keys learned`,
+    model?.borrowed && `started with ${model.borrowed.toLocaleString('en')} keys from another camera`,
     last.length && `reads ${mean(last)}% of your words (last ${last.length} sentences)`,
     s.length > 20 && `first 10: ${mean(s.slice(0, 10))}%`,
     practice?.still && `${practice.phantoms} phantom taps in ${practice.still} s without typing`].filter(Boolean).join(' · ')
@@ -345,8 +535,34 @@ async function startTraining(desk) {
     : 'Type each sentence on your real keyboard. Typos are fine. It learns while you type and saves by itself.')
   nextSentence()
 }
-const NAMES = { train: 'Train', lessons: 'Desk lessons' }
+const NAMES = { train: 'Train', lessons: 'Desk lessons', air: 'Air lessons', borrow: $('borrow').textContent }
 function label(id, on) { $(id).textContent = on ? 'Stop' : NAMES[id]; $(id).setAttribute('aria-pressed', on) }
+const homeHelp = $('borrowBox').querySelector('p'), beforeHome = homeHelp.textContent
+$('borrow').onclick = () => {
+  if (mode === 'home') return stopHome()
+  home = []; mode = 'home'; label('borrow', true); markStep()
+  homeHelp.textContent = 'Rest your fingers on the desk as if typing. Left hand on A S D F, right hand on J K L and the next key. Relax your thumbs.'
+  $('prompt').hidden = false; $('prompt').textContent = 'Keep both hands still for 3 seconds.'
+  say('Keep both hands in view.')
+}
+function stopHome() {
+  home = undefined; mode = 'idle'; label('borrow', false); markStep()
+  homeHelp.textContent = beforeHome; $('prompt').hidden = true; say('Stopped.')
+}
+function homeFrame(t, hands) {
+  const both = hands.length === 2
+  if (t - home.at(-1)?.t > 1000 || both && !stillTogether(hands, home[0]?.hands)) home = []
+  if (both) home.push({ t, hands })
+  const left = home.length ? Math.max(0, Math.ceil((3000 - t + home[0].t) / 1000)) : 3
+  if (both && left === 0 && home.length >= 30) {
+    const rest = restShape(home)
+    stopHome(); learn([frame.width, frame.height], { rest })
+    return say('You can move your hands now. Learning from your practice with another camera.')
+  }
+  const hint = !home.length ? 'Put both hands in view to start the count.'
+    : t - home.at(-1).t > 250 ? `Hold still, one hand is not seen. ${left}` : `Keep still. ${left}`
+  if ($('prompt').textContent !== hint) $('prompt').textContent = hint
+}
 function stopTraining() {
   saveRound(); mode = 'idle'; $('prompt').hidden = $('read').hidden = true
   label('train', false); label('lessons', false)
@@ -432,7 +648,10 @@ function saveRound() {
   const r = round; round = null
   if (!r || r.presses.length < 20) return
   if (r.desk) deskPractised = true
-  addRounds([{ ...r, camera, swapped, turned: $('turn').checked }]).then(() => learn(r.size), e => say(`Could not save this round: ${e.message}`))
+  const name = camera
+  addRounds([{ ...r, camera, swapped, turned: $('turn').checked }]).then(() => {
+    if (name === camera && r.size.join() === cameraSize) { other = undefined; learn(r.size) }
+  }, e => say(`Could not save this round: ${e.message}`))
 }
 
 function showPrompt() {
@@ -442,7 +661,91 @@ function showPrompt() {
   else el.replaceChildren(span('done', practice.text.slice(0, n)), span('next', practice.text[n] ?? ''), practice.text.slice(n + 1))
 }
 
+const airType = createAirType({ say, countAir, stopMode: () => stopMode(),
+  settings: () => ({ camera, swapped, size: [frame.width, frame.height] }) })
+$('airtype').onclick = async e => {
+  e.target.blur()
+  if (mode === 'airtype') return stopMode()
+  await stopMode()
+  if ($('airtype').disabled || mode !== 'idle') return
+  clear(); mode = 'airtype'; airType.toggle(true); markStep()
+}
+
+let airLesson, airCount = 0, airMs = 0
+const airHelp = 'Press Space, type the sentence in the air, press Space again. Backspace throws the last take away. Escape stops.'
+function countAir(rounds, change = 1) {
+  for (const r of rounds) if (r.air && r.camera === camera) {
+    airCount += change
+    airMs += change * r.ms
+  }
+  $('progress').textContent = `${airCount} sentence${airCount === 1 ? '' : 's'} recorded, ${(airMs / 60000).toFixed(1)} minutes of typing`
+}
+function airPrompt() {
+  const p = airLesson
+  $('prompt').hidden = false
+  $('prompt').textContent = p.all[p.at]
+  $('read').hidden = !p.take
+  $('read').textContent = p.take ? 'Recording' : ''
+  say(airHelp)
+}
+$('air').onclick = async e => {
+  e.target.blur()
+  if (mode === 'air') return stopMode()
+  await stopMode()
+  const all = (await sentences).filter(s => !HELD_OUT.includes(s.toLowerCase()))
+  if ($('air').disabled || mode !== 'idle') return
+  clear()
+  airLesson = { all, at: Math.floor(Math.random() * all.length), saved: [] }
+  mode = 'air'; label('air', true); markStep(); airPrompt()
+}
+function stopAir() {
+  airLesson = undefined; mode = 'idle'
+  $('prompt').hidden = $('read').hidden = true
+  label('air', false); markStep(); say('Air lessons stopped.')
+}
+async function airKey(e) {
+  if (e.target?.matches?.('input, textarea, select') || e.target?.isContentEditable) return
+  if (!document.hasFocus() || e.metaKey || e.ctrlKey || e.altKey || ![' ', 'Backspace', 'Escape'].includes(e.key)) return
+  e.preventDefault()
+  if (e.repeat) return
+  if (e.key === 'Escape') return stopMode()
+  const p = airLesson
+  if (p.busy) return
+  if (e.key === 'Backspace' && p.take) { p.take = null; return airPrompt() }
+  // Both key timeStamp and onFrame's captureTime or now are DOMHighResTimeStamp values relative to the page's time origin.
+  if (e.key === ' ' && !p.take) {
+    p.guide = createGuide(p.all[p.at])
+    p.take = { t0: e.timeStamp, frames: [] }
+    return airPrompt()
+  }
+  p.busy = true
+  try {
+    if (e.key === 'Backspace') {
+      const last = p.saved.at(-1)
+      if (!last) return
+      await removeRound(last.key)
+      p.saved.pop(); p.at = last.at
+      if (camera === last.camera) countAir([last], -1)
+    } else {
+      const t1 = e.timeStamp
+      await new Promise(resolve => setTimeout(resolve, 300)) // Wait for late camera frames.
+      const r = airRound({ ...p.take, t1, text: p.all[p.at], size: [frame.width, frame.height], camera, swapped })
+      p.take = null; $('read').hidden = true
+      const key = await addRound(r), info = summary(r)
+      p.saved.push({ key, at: p.at, ...info })
+      p.at = (p.at + 1) % p.all.length
+      if (camera === r.camera) countAir([info])
+    }
+    if (airLesson === p) airPrompt()
+  } catch (err) {
+    if (airLesson === p) say(`Could not ${e.key === 'Backspace' ? 'delete' : 'save'} this take: ${err.message}`)
+  } finally { p.busy = false }
+}
+
 function onKey(e) {
+  if (mode === 'air') return airKey(e)
+  if (mode === 'airtype') return airType.key(e)
+  if (mode === 'home' && e.key === 'Escape') return stopHome()
   if (mode !== 'train' || e.metaKey || e.ctrlKey || e.altKey) return
   e.preventDefault()
   if (e.key === 'Escape') return stopTraining()
@@ -462,17 +765,33 @@ function onKey(e) {
 
 $('load').onchange = async e => {
   try {
+    const loaded = []
     for (const f of e.target.files) {
       const d = JSON.parse(await f.text())
-      if (!Array.isArray(d.rounds) || !d.rounds.every(r => Array.isArray(r.frames) && Array.isArray(r.presses) && Array.isArray(r.size))) throw Error('this is not a Noboard practice file')
-      await addRounds(d.rounds)
-      if (!!d.rounds.at(-1).swapped !== swapped) { swapYZ(); swapped = !swapped }
-      if (mode === 'off') camera = d.rounds.at(-1).camera ?? ''
-      learn(d.rounds.at(-1).size)
+      if (e.target.disabled) return
+      if (!Array.isArray(d.rounds) || !d.rounds.every(isRound)) throw Error('this is not a Noboard practice file')
+      await addNewRounds(d.rounds)
+      loaded.push(...d.rounds.map(summary))
     }
-    say('Loaded. Learning takes a few seconds.')
+    if (!loaded.length) return say('The file has no practice rounds.')
+    // Wait for the chosen camera instead of training the last camera in a mixed file.
+    const deskRounds = loaded.filter(r => !r.air)
+    imported.push(...deskRounds)
+    if (!capture || $('start').disabled) return say('Practice loaded. Start the camera you want to use.')
+    if (inAir) { countAir(loaded); return say(mode === 'air' ? airHelp : 'Practice loaded. Press Air lessons to record sentences.') }
+    if (!deskRounds.length) return say('Air practice loaded.')
+    const size = [video.videoWidth, video.videoHeight], mine = deskRounds.findLast(r => fits(r, camera, size))
+    if ((mine || other) && !!(mine ?? deskRounds.at(-1)).swapped !== swapped) { swapYZ(); swapped = !swapped }
+    if (mine) {
+      if (mode === 'home') stopHome()
+      if (deskRounds.some(r => r.desk && fits(r, camera, size))) deskPractised = true
+      other = undefined; learn(size); say('Loaded. Learning from your practice.')
+    } else {
+      other?.push(...deskRounds); markStep()
+      say(!$('borrowBox').hidden ? 'Loaded. Start from your practice in step 2.' : 'Loaded practice for another camera.')
+    }
   } catch (err) { say(`Could not load: ${err.message}`) }
-  e.target.value = ''
+  finally { e.target.value = '' }
 }
 
 let session
@@ -507,19 +826,55 @@ function stopMouse() {
 }
 
 const clear = () => { era++; parts = []; taps = []; result = { text: '', words: [] }; $('caption').textContent = ''; queue = []; showDoubt() }
-$('start').onclick = async () => { await halt(); start() }
+$('start').onclick = start
 $('focus').onclick = () => holdFocus(true)
-$('camera').onchange = async () => { if (mode === 'off') return; await halt(); start() }
+// A resized Desk View window moves every learned key: the new size picks its own model, as a new camera would.
+video.onresize = async () => {
+  const size = [video.videoWidth, video.videoHeight]
+  if (!capture || camera !== WINDOW || $('start').disabled || mode === 'off' || size.join() === cameraSize) return
+  const current = capture
+  $('type').disabled = $('lessons').disabled = true
+  await stopMode(); await useCamera(WINDOW, size)
+  if (!capture || capture !== current || camera !== WINDOW || size.join() !== cameraSize) return
+  $('type').disabled = $('lessons').disabled = !model; markStep()
+  say(model ? 'The Desk View window is back at its trained size. Ready.' : 'The Desk View window changed size. Put it back to its old size, or train again at this size.')
+}
+$('camera').onchange = () => { showPose(); if (mode !== 'off' || capture) start() }
+$('pose').onchange = async () => {
+  localStorage.setItem(poseKey($('camera').selectedOptions[0].text), $('pose').value)
+  showPose()
+  if (!capture) return
+  const current = capture, track = video.srcObject.getVideoTracks()[0]
+  $('pose').disabled = $('train').disabled = $('lessons').disabled = $('type').disabled = $('air').disabled = true
+  airType.camera(null)
+  await stopMode()
+  await useCamera(track.label, [video.videoWidth, video.videoHeight])
+  if (current !== capture) return
+  $('pose').disabled = false
+  cameraReady(track, false)
+}
 navigator.mediaDevices?.addEventListener?.('devicechange', () => listCameras())
-const halt = async () => { if (mode === 'train') stopTraining(); if (mode === 'mouse') { pad.close(); stopMouse() } if (mode === 'type') mode = 'idle' }
-$('mouse').onclick = async e => { e.target.blur(); await halt(); startMouse() }
+function halt() {
+  airType.camera(null)
+  capture?.abort(); capture = null
+  video.srcObject?.getTracks().forEach(t => t.stop()); spare?.stop()
+  video.srcObject = null
+  $('start').disabled = $('pose').disabled = false
+  for (const id of ['train', 'record', 'mouse', 'type', 'lessons', 'air']) $(id).disabled = true
+  stopMode()
+  $('borrowBox').hidden = true
+}
+const stopMode = async () => {
+  if (mode === 'airtype') { mode = 'idle'; airType.toggle(false); markStep() }
+  if (mode === 'air') stopAir(); if (mode === 'home') stopHome(); if (mode === 'train') stopTraining(); if (mode === 'mouse') { pad.close(); stopMouse() } if (mode === 'type') mode = 'idle' }
+$('mouse').onclick = async e => { e.target.blur(); await stopMode(); startMouse() }
 for (const id of ['train', 'lessons']) $(id).onclick = async e => {
   e.target.blur(); const same = mode === 'train' && practice.desk === (id === 'lessons')
-  await halt()
+  await stopMode()
   if (!same) startTraining(id === 'lessons')
 }
 $('type').onclick = async e => {
-  e.target.blur(); await halt(); clear()
+  e.target.blur(); await stopMode(); clear()
   if (model.size[0] !== frame.width || model.size[1] !== frame.height) return say('The camera picture changed size. Train again.')
   detector = createDetector(model, { threshold: .01 }); session = null; mode = 'type'; $('reset').disabled = $('save').disabled = false
   markStep()
@@ -528,8 +883,9 @@ $('type').onclick = async e => {
 $('reset').onclick = clear
 $('forget').onclick = async () => {
   if (!confirm('Delete everything this page learned about your typing, for every camera? Press Save data first if you want to keep it.')) return
-  await halt(); await forget()
-  for (const k of Object.keys(localStorage)) if (k.startsWith(STORE)) localStorage.removeItem(k)
+  $('load').disabled = true
+  halt(); await forget(); worker.terminate()
+  for (const k of Object.keys(localStorage)) if (k.startsWith(STORE) || k.startsWith('noboard-borrow|')) localStorage.removeItem(k)
   location.reload()
 }
 for (const id of ['clean', 'keys']) $(id).onclick = () => { view = id; for (const k of ['clean', 'keys']) $(k).setAttribute('aria-pressed', k === id) }
@@ -539,11 +895,16 @@ function download(blob, name) {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000)
 }
 const stamp = () => new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')
+let saving = false
 $('save').onclick = async () => {
-  if (mouseData) download(new Blob([JSON.stringify(mouseData)], { type: 'application/json' }), `noboard-mouse-${stamp()}.json`)
-  const rounds = await allRounds()
-  if (rounds.length) download(new Blob([JSON.stringify({ rounds })], { type: 'application/json' }), `noboard-practice-${stamp()}.json`)
-  if (session?.taps.length) download(new Blob([JSON.stringify(session)], { type: 'application/json' }), `noboard-session-${stamp()}.json`)
+  if (saving) return
+  saving = true
+  try {   // the rounds stay in IndexedDB whatever happens here
+    if (mouseData) download(new Blob([JSON.stringify(mouseData)], { type: 'application/json' }), `noboard-mouse-${stamp()}.json`)
+    const { blob, count } = await practiceBlob()
+    if (count) download(blob, `noboard-practice-${stamp()}.json`)
+    if (session?.taps.length) download(new Blob([JSON.stringify(session)], { type: 'application/json' }), `noboard-session-${stamp()}.json`)
+  } catch (e) { console.error(e); say('Could not save, your practice is still here.') } finally { saving = false }
 }
 
 // Two files: the picture with text and keys, and the plain camera picture the film opens with.
@@ -573,7 +934,7 @@ $('prompt').onclick = () => {
   if (practice.desk) skipSentence('Skipped.')
   else { window.focus(); $('prompt').focus() }            // brings the keys back when the address bar or a menu had them
 }
-addEventListener('pagehide', () => mode === 'train' && saveRound())
+addEventListener('pagehide', () => { if (mode === 'train') saveRound(); if ($('camera').value === DESK) halt() })
 listCameras().catch(() => {})                           // the model of a camera is loaded when that camera starts
 $('vocabulary').value = localStorage.getItem('noboard-words') ?? ''
 $('vocabulary').onchange = e => localStorage.setItem('noboard-words', e.target.value)
@@ -584,4 +945,4 @@ $('into').onchange = async e => {
   if (!front) { e.target.checked = false; return }
   own = front.pid; say('On. Click into the app where the text should go. Every sentence waits here until you press Accept. Return is never pressed.')
 }
-for (const id of ['astra']) { $(id).checked = localStorage.getItem('noboard-' + id) === 'on'; $(id).onchange = e => localStorage.setItem('noboard-' + id, e.target.checked ? 'on' : 'off') }
+for (const id of ['astra', 'local']) { $(id).checked = localStorage.getItem('noboard-' + id) === 'on'; $(id).onchange = e => localStorage.setItem('noboard-' + id, e.target.checked ? 'on' : 'off') }

@@ -196,7 +196,8 @@ export function train(rounds, size, { follow = 1500, trees = 500 } = {}) {
     const q = letters.filter(p => p.s === s), m = ridge(q.map(p => [p.key.x - 4.5, p.key.y - 1, 1]), q.map(p => tipAt(p, p.s, p.f).map(v => v * unit)), [.1, .1, 1e-6])
     return [s, m]
   }))
-  return { version: 4, size, unit, lag, follow, thumb, map, draw, presses: taps.length, error: median(err),
+  const borrowed = taps.filter(p => p.r.borrowed).length
+  return { version: 4, borrowed, size, unit, lag, follow, thumb, map, draw, presses: taps.length, error: median(err),
     finger: trainBoost(X.finger, y.finger, w.finger, { trees, rate: .07, columns: .25 }), tap: y.thumb.some(Boolean) ? trainBoost(X.thumb, y.thumb, w.thumb, { trees, rate: .07, columns: .25 }) : null }
 }
 

@@ -93,7 +93,7 @@ small, .status, #status, output { color: var(--muted); font-size: .88rem }
   width: 2rem; line-height: 2rem; text-align: center;
   background: #dce2ed; border-radius: 50%; font-weight: 650;
 }
-.steps li:not(:last-child)::after {
+.steps li:has(~ li:not([hidden]))::after {
   content: ""; position: absolute; left: 1rem; top: 38px; bottom: -6px; border-left: 1px solid var(--line);
 }
 .steps p { margin: .4rem 0 0; padding-bottom: 1.25rem; font-size: .92rem; color: var(--muted) }
@@ -110,7 +110,8 @@ small, .status, #status, output { color: var(--muted); font-size: .88rem }
   gap: 1rem; background: var(--ink); color: var(--paper); border-radius: 14px;
 }
 .setup svg { width: 44%; max-width: 340px }
-.workspace:has(#train:enabled) .setup { display: none }
+.workspace:has(#train:enabled, #air:enabled) .setup { display: none }
+.workspace:has(#air:enabled) #progress { color: var(--muted); font-size: .9rem }
 .settings { margin: .8rem 0; gap: .6rem 1rem; font-size: .9rem }
 .settings select { max-width: min(32vw, 280px); margin-left: .4rem }
 #hands { margin-left: auto; font-weight: 600 }

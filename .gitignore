@@ -5,3 +5,6 @@ node_modules/
 *.log
 mac/noboard-type
 mac/noboard-focus
+mac/noboard-desk
+neural/c920.bin
+neural/c920.json

@@ -22,9 +22,21 @@
     <ol class="steps">
       <li aria-current="step">
         <button id="start">Start camera</button>
-        <p>Show both hands on the desk from above. Use “Camera faces me” to turn the picture.</p>
+        <p id="deskHint">Show both hands on the desk from above. Use “Camera faces me” to turn the picture.</p>
+        <p id="airHint" hidden>Raise both hands with your palms facing the camera and your fingers up.</p>
+      </li>
+      <li hidden>
+        <button id="air" aria-pressed="false" disabled>Air lessons</button>
+        <button id="airtype" aria-pressed="false" disabled>Type in the air</button>
+        <p>Type sentences in the air.<br>
+          <label><input type="checkbox" id="airKeys" checked> Show keyboard</label>
+        </p>
       </li>
       <li>
+        <div id="borrowBox" hidden>
+          <button id="borrow" aria-pressed="false">Start from my practice with another camera</button>
+          <p>Rest your hands on the desk for 3 seconds. No keyboard needed.</p>
+        </div>
         <button id="train" aria-pressed="false" disabled>Train</button> <small>About 10 min</small>
         <p>Type the sentences shown on a real keyboard in view. Noboard learns every 4 sentences.</p>
       </li>
@@ -51,7 +63,7 @@
             <path id="hand" fill="var(--ink)" d="M81 193v-10l-12-29q-2-9 7-7l7 10-2-25q0-10 9-6l4 21-1-26q1-10 10-5l2 30 3-24q4-9 10-2l-2 30 6-16q5-7 10 0l-6 28 12-10q10-4 9 6l-27 26v9"/>
             <use href="#hand" transform="translate(320 0) scale(-1 1)"/>
           </svg>
-          Point the camera down at your desk.
+          <span id="setupHint">Point the camera down at your desk.</span>
         </div>
       </div>
       <p class="vh" id="caption" aria-live="polite"></p>
@@ -59,11 +71,17 @@
       <p id="prompt" hidden></p>
       <p id="read" hidden style="margin:.2rem 0 0;color:var(--muted)"></p>
       <p id="progress" style="margin:.4rem 0 0;font-weight:600"></p>
+      <small id="airReader" hidden></small>
       <div class="group settings">
         <label>Camera <select id="camera"><option value="">Not started</option></select></label>
+        <select id="pose" aria-label="Hand position" hidden>
+          <option value="desk">Hands on the desk</option>
+          <option value="air">Hands in the air</option>
+        </select>
         <label><input type="checkbox" id="turn" checked> Camera faces me</label>
           <button id="focus" hidden title="Find the sharpest picture again and hold it">Focus</button>
         <span id="hands"></span>
+        <small id="deskhelp" hidden>To use Desk View without the Mac helper, open the Desk View app, choose Desk View window here and keep that window the same size.</small>
       </div>
       <small role="status" id="status"></small>
     </div>
@@ -83,11 +101,14 @@
       <button id="reset" disabled>Clear text</button>
       <button id="forget">Forget my practice</button>
       <button id="record" aria-pressed="false" disabled>Record</button>
+      <small>Already practised with another camera? Load that file, then start from your practice in step 2.</small>
     </div>
     <span id="rate"></span>
     <div class="group" style="margin:0 0 .6rem;font-size:.9rem;gap:1.2rem">
       <label hidden><input type="checkbox" id="into"> Type accepted sentences into another app (Mac)</label> <span id="goal" style="color:var(--muted)"></span>
       <label hidden title="Sends the taps of each finished sentence to GPT-6.3 Astra through your Codex login. Off: only the small model in this page."><input type="checkbox" id="astra"> Better reading after each sentence (Codex)</label>
+      <label hidden><input type="checkbox" id="local" aria-describedby="localInfo"> Local reader (new)</label>
+      <small id="localInfo" hidden></small>
     </div>
     <label style="display:flex;gap:.6rem;align-items:center;margin:0 0 .5rem;color:var(--muted);font-size:.9rem">Names and words you use <input id="vocabulary" maxlength="300" placeholder="names, brands, places" style="flex:1;padding:.5rem .7rem;border:1px solid var(--line);border-radius:10px;background:white;color:var(--ink)"></label>
   </details>

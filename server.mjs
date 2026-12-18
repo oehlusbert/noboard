@@ -7,10 +7,11 @@ import { tmpdir } from 'node:os'
 import { join, normalize, extname, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { question } from './read/prompt.js'
+import { airWeights } from './air-weights.mjs'
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url)), PORT = +(process.env.PORT ?? 4188), MODEL = process.env.NOBOARD_MODEL ?? 'gpt-6.3-astra'
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8', '.mp4': 'video/mp4' }
-const OPEN = ['index.html', 'app.js', 'track', 'decoder', 'ui', 'train', 'read', 'vendor']   // nothing else is served
+const OPEN = ['index.html', 'app.js', 'track', 'decoder', 'neural', 'ui', 'train', 'read', 'vendor']   // nothing else is served
 const HOSTS = [`localhost:${PORT}`, `127.0.0.1:${PORT}`]                    // a foreign name that points here is refused
 const ORIGINS = [`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`]
 
@@ -80,23 +81,47 @@ async function read(req, res) {
   } catch (e) { console.error('reading failed:', e.message); res.writeHead(502, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'The model could not be reached. Is the Codex CLI signed in?' })) }
 }
 
-// What works on this computer: the Codex CLI for the better reading, the Mac helper for typing into other apps.
+const deskPath = join(ROOT, 'mac/noboard-desk')
+let viewer
+function desk(req, res) {
+  viewer?.kill()
+  const p = viewer = spawn(deskPath, [], { stdio: ['ignore', 'pipe', 'inherit'] })
+  res.setHeader('content-type', 'multipart/x-mixed-replace; boundary=frame')
+  res.setHeader('cache-control', 'no-store')
+  res.on('close', () => p.kill())
+  p.on('error', e => console.error(e.message))
+  p.on('close', () => {
+    if (viewer === p) viewer = undefined
+    if (!res.headersSent) res.statusCode = 503
+    res.end()
+  })
+  p.stdout.pipe(res, { end: false })
+}
+
+// What works on this computer.
 const can = Promise.all([
   new Promise(ok => spawn('codex', ['login', 'status'], { stdio: 'ignore' }).on('error', () => ok(false)).on('close', c => ok(c === 0))),
   access(new URL('./mac/noboard-type', import.meta.url)).then(() => process.platform === 'darwin', () => false),
   access(new URL('./mac/noboard-focus', import.meta.url)).then(() => process.platform === 'darwin', () => false),
-]).then(([read, type, focus]) => ({ read, type, focus }))
+  access(deskPath).then(() => process.platform === 'darwin', () => false),
+]).then(([read, type, focus, desk]) => ({ read, type, focus, desk }))
 
 createServer(async (req, res) => {
   if (!HOSTS.includes(req.headers.host)) return res.writeHead(403).end()
-  let path; try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname) } catch { return res.writeHead(400).end() }
+  let url, path; try { url = new URL(req.url, 'http://x'); path = decodeURIComponent(url.pathname) } catch { return res.writeHead(400).end() }
   if (req.method === 'GET' && path === '/can') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(await can))
+  if (req.method === 'GET' && ['/desk', '/air-weights', '/air-weights/info'].includes(path)) {
+    const { origin, 'sec-fetch-site': site } = req.headers
+    if (origin !== undefined && !ORIGINS.includes(origin) || site !== undefined && site !== 'same-origin') return res.writeHead(403).end()
+    if (path === '/desk') return desk(req, res)
+    return airWeights(res, url.searchParams.get('camera'), path === '/air-weights/info')
+  }
   if (req.method === 'POST' && path === '/read') return read(req, res)
   if (req.method === 'POST' && path === '/type') return type(req, res)
   if (req.method === 'POST' && path === '/focus') return focus(req, res)
   if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end()
   const file = normalize(path === '/' ? 'index.html' : path.endsWith('/') ? path.slice(1) + 'index.html' : path.slice(1))
-  if (!OPEN.includes(file.split(sep)[0])) return res.writeHead(404).end()
+  if (!OPEN.includes(file.split(sep)[0]) && !/^neural\/(index|net|features|decode|segment)\.js$/.test(file)) return res.writeHead(404).end()
   try { const data = await readFile(join(ROOT, file)); res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache', 'content-security-policy': "frame-ancestors 'none'", 'x-content-type-options': 'nosniff' }).end(data) }
   catch { res.writeHead(404).end() }
 }).listen(PORT, '127.0.0.1', () => console.log(`Noboard: http://localhost:${PORT}`))
