@@ -127,3 +127,4 @@ details .group, details .views { margin-bottom: .75rem }
 @media (max-width: 699px) {
   .workspace { display: block }
 }
+#prompt:focus { outline: none }

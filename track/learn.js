@@ -269,3 +269,21 @@ export function align(taps, text, lag) {
   // A letter nobody saw was still typed around here: mark the moment as unknown rather than as "no tap".
   return { share: m ? presses.length / m : 0, presses: [...presses, ...missed.map(t => ({ t, char: 'unknown' }))].sort((a, b) => a.t - b.t) }
 }
+
+// While the sentence is still being typed: how many of its characters are done. Same costs as align, but the end is open,
+// so letters that nobody saw are passed over as soon as later ones fit.
+export function reached(taps, text) {
+  const at = [...text.toLowerCase()].flatMap((c, i) => byChar[c] ? [[c, i]] : []), m = at.length
+  if (!taps.length || !m) return 0
+  let row = Float64Array.from({ length: m + 1 }, (_, j) => j * 2.5)
+  for (const a of taps) {
+    const next = new Float64Array(m + 1); next[0] = row[0] + .3 + 2.5 * a.conf
+    for (let j = 1; j <= m; j++) {
+      const k = byChar[at[j - 1][0]], cost = !a.finger !== !k.finger ? 9 : a.finger ? Math.min(7, ((a.x - k.x) ** 2 + (a.y - k.y) ** 2) / .35) - a.conf : -a.conf
+      next[j] = Math.min(row[j] + .3 + 2.5 * a.conf, next[j - 1] + 2.5, row[j - 1] + cost)
+    }
+    row = next
+  }
+  let best = 0; for (let j = 1; j <= m; j++) if (row[j] < row[best]) best = j
+  return best ? at[best - 1][1] + 1 : 0
+}

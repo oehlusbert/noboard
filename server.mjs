@@ -55,6 +55,17 @@ async function type(req, res) {
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(reply))
 }
 
+// Holds the lens of a Logitech C920 still (mac/focus.c): its autofocus follows the hands and blurs them.
+async function focus(req, res) {
+  if (!ORIGINS.includes(req.headers.origin) || !/^application\/json/.test(req.headers['content-type'] ?? '')) return res.writeHead(403).end()
+  let body = ''
+  for await (const c of req) { body += c; if (body.length > 100) return res.writeHead(413).end() }
+  let d; try { d = JSON.parse(body) } catch { return res.writeHead(400).end() }
+  if (d.at !== 'auto' && !(Number.isInteger(d.at) && d.at >= 0 && d.at <= 255)) return res.writeHead(400).end()
+  const code = await new Promise(ok => spawn(new URL('./mac/noboard-focus', import.meta.url).pathname, [String(d.at)], { stdio: 'ignore' }).on('error', () => ok(127)).on('close', ok))
+  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: code === 0 }))
+}
+
 const number = v => typeof v === 'number' && Number.isFinite(v)
 async function read(req, res) {
   // Only our own page may spend the user's plan: other sites in the same browser are turned away.
@@ -73,7 +84,8 @@ async function read(req, res) {
 const can = Promise.all([
   new Promise(ok => spawn('codex', ['login', 'status'], { stdio: 'ignore' }).on('error', () => ok(false)).on('close', c => ok(c === 0))),
   access(new URL('./mac/noboard-type', import.meta.url)).then(() => process.platform === 'darwin', () => false),
-]).then(([read, type]) => ({ read, type }))
+  access(new URL('./mac/noboard-focus', import.meta.url)).then(() => process.platform === 'darwin', () => false),
+]).then(([read, type, focus]) => ({ read, type, focus }))
 
 createServer(async (req, res) => {
   if (!HOSTS.includes(req.headers.host)) return res.writeHead(403).end()
@@ -81,6 +93,7 @@ createServer(async (req, res) => {
   if (req.method === 'GET' && path === '/can') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(await can))
   if (req.method === 'POST' && path === '/read') return read(req, res)
   if (req.method === 'POST' && path === '/type') return type(req, res)
+  if (req.method === 'POST' && path === '/focus') return focus(req, res)
   if (req.method !== 'GET' && req.method !== 'HEAD') return res.writeHead(405).end()
   const file = normalize(path === '/' ? 'index.html' : path.endsWith('/') ? path.slice(1) + 'index.html' : path.slice(1))
   if (!OPEN.includes(file.split(sep)[0])) return res.writeHead(404).end()

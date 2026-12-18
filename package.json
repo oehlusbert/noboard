@@ -9,6 +9,6 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node decoder/test.mjs && node read/doubt.test.mjs && node track/point.test.mjs && node track/layout.test.mjs",
-    "mac-helper": "swiftc -O mac/type.swift -o mac/noboard-type"
+    "mac-helper": "swiftc -O mac/type.swift -o mac/noboard-type && clang -O2 mac/focus.c -o mac/noboard-focus -framework IOKit -framework CoreFoundation"
   }
 }

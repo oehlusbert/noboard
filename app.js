@@ -1,5 +1,5 @@
 import { FilesetResolver, HandLandmarker } from './vendor/mp/package/vision_bundle.mjs'
-import { createDetector, guessKeyboard, project, swapYZ, align } from './track/learn.js'
+import { createDetector, guessKeyboard, project, swapYZ, align, reached } from './track/learn.js'
 import { createDecoder } from './decoder/index.js'
 import { byChar } from './decoder/layout.js'
 import { createRenderer } from './ui/renderer.js'
@@ -8,9 +8,10 @@ import { createDoubt } from './ui/doubt.js'
 import { createPad } from './ui/pad.js'
 import { createPointer, feel } from './track/point.js'
 import { createRound } from './track/targets.js'
+import { createSwipe } from './track/swipe.js'
 import { addRounds, allRounds, fits, forget } from './train/store.js'
 
-const $ = id => document.getElementById(id)
+const $ = id => document.getElementById(id), rest = ms => new Promise(r => setTimeout(r, ms))
 const STORE = 'noboard-model-4', PER_ROUND = 4, STILL_EVERY = 8, STILL_MS = 8000
 const STILL = ['Do not type. Rest your fingers on the keys.', 'Do not type. Lift your hands and hover.', 'Do not type. Wiggle your fingers in the air.', 'Do not type. Slide your hands around, then come back.']
 
@@ -22,14 +23,40 @@ const say = text => { $('status').textContent = text }
 let landmarker, decoder, model, detector, mode = 'off', view = 'keys'
 let camera = '', spare                                  // name of the running camera, and the copy of its track that pump() reads
 let now_ = 0, guess, practice, round, keysLearned = 0
-let parts = [], taps = [], result = { text: '', words: [] }, lastSides = {}, swapped = false
+let lastTap, parts = [], taps = [], result = { text: '', words: [] }, lastSides = {}, swapped = false
 
+// A quick wipe to the left deletes: the last word while typing, the whole try in a desk lesson.
+const swipe = createSwipe(); let wiped = -Infinity    // taps up to here belong to the wiping hand
 let deskPractised = false
 function markStep() {
   const id = mode === 'off' ? 'start' : mode === 'train' ? (practice.desk ? 'lessons' : 'train')
     : mode === 'type' || deskPractised && model ? 'type' : model ? 'lessons' : 'train'
   document.querySelector('.steps [aria-current]')?.removeAttribute('aria-current')
   $(id).parentElement.setAttribute('aria-current', 'step')
+}
+
+// Autofocus follows the hands and blurs them. With the Mac helper the lens is tried at a few distances once, then held
+// in the middle of the sharp ones. The place is kept per camera; the Focus button looks again.
+const focusAt = at => fetch('focus', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ at }) }).then(r => r.json()).then(r => r.ok, () => false)
+function sharpness() {
+  const c = sharpness.c ??= Object.assign(document.createElement('canvas'), { width: 640, height: 360 }), x = c.getContext('2d', { willReadFrequently: true })
+  x.drawImage(video, video.videoWidth / 4, video.videoHeight / 4, 640, 360, 0, 0, 640, 360)       // the middle at full size
+  const a = x.getImageData(0, 0, 640, 360).data; let sum = 0
+  for (let y = 1; y < 359; y++) for (let i = 1; i < 639; i++) { const p = (y * 640 + i) * 4 + 1, l = 4 * a[p] - a[p - 4] - a[p + 4] - a[p - 2560] - a[p + 2560]; if (Math.abs(l) > 24) sum += l * l }
+  return sum
+}
+async function holdFocus(again) {
+  const can = lens && /C920/.test(camera); $('focus').hidden = !can
+  if (!can) return
+  const key = `noboard-focus ${camera}`, kept = localStorage.getItem(key)
+  if (kept !== null && !again) return focusAt(+kept)
+  $('focus').disabled = true
+  const found = []
+  for (let at = 0; at <= 100; at += 10) { if (!await focusAt(at)) break; await rest(600); found.push([at, sharpness()]) }
+  const best = Math.max(0, ...found.map(f => f[1])), good = found.filter(f => f[1] > .85 * best)
+  if (best > 0) { const at = good[good.length >> 1][0]; await focusAt(at); localStorage.setItem(key, at); say('Focus is set and held.') }
+  else { await focusAt('auto'); say('Could not find a sharp picture, the camera focuses by itself.') }
+  $('focus').disabled = false
 }
 
 async function start() {
@@ -54,6 +81,7 @@ async function start() {
     await useCamera(track.label, [video.videoWidth, video.videoHeight])
     if (mode === 'off') { mode = 'idle'; video.requestVideoFrameCallback(onFrame) }
     $('train').disabled = $('record').disabled = $('mouse').disabled = false
+    holdFocus()
     $('type').disabled = $('lessons').disabled = !model
     markStep()
     const s = track.getSettings?.() ?? {}
@@ -99,13 +127,16 @@ function showRate(t, meta, ms) {
 }
 
 function readHands(w, h) {
-  const found = landmarker.detectForVideo(frame, performance.now()).landmarks.map(l => l.map(q => [q.x * w, q.y * h])).sort((a, b) => a[9][0] - b[9][0])
+  const seen = landmarker.detectForVideo(frame, performance.now()), short = v => Math.round(v * 1e4) / 1e4
+  // Depth is saved next to the flat points, so practice from above can later be turned into another camera angle.
+  const both = seen.landmarks.map((l, i) => ({ p: l.map(q => [q.x * w, q.y * h]), z: l.map(q => short(q.z)), m: seen.worldLandmarks?.[i]?.map(q => [short(q.x), short(q.y), short(q.z)]) }))
+    .sort((a, b) => a.p[9][0] - b.p[9][0]), found = both.map(b => b.p)
   let sides = ['L', 'R']
   if (found.length === 1) {                             // one hand visible: it is the one last seen nearest to here
     const d = s => lastSides[s] === undefined ? Infinity : Math.abs(lastSides[s] - found[0][9][0])
     sides = [d('L') === d('R') ? (found[0][9][0] < w / 2 ? 'L' : 'R') : d('L') < d('R') ? 'L' : 'R']
   }
-  return found.map((p, i) => { lastSides[sides[i]] = p[9][0]; return { side: sides[i], p } })
+  return found.map((p, i) => { lastSides[sides[i]] = p[9][0]; return { side: sides[i], p, z: both[i].z, m: both[i].m } })
 }
 
 // Chrome stops drawing a page that is covered by another app, and with it the usual frame callback.
@@ -141,7 +172,10 @@ function frameIn(source, t) {
   if (mode === 'train') trainFrame(t, hands)
   if (mode === 'mouse') return mouseFrame(t, hands)
   if (mode === 'type') {
-    const fresh = detector.push({ t, hands })
+    const fresh = detector.push({ t, hands }).filter(x => x.t > wiped)
+    const gone = swipe.push({ t, hands }, (fresh.at(-1) ?? taps.at(-1) ?? lastTap)?.t)
+    if (fresh.length) lastTap = fresh.at(-1)
+    if (gone) { wiped = t; taps = taps.filter(x => x.t < gone.from - 60); fresh.length = 0; deleteWord() }
     const o = detector.quad(0, 0), x = detector.quad(1, 0), y = detector.quad(0, 1)
     const desk = { ox: o.x, oy: o.y, ux: x.x - o.x, uy: x.y - o.y, vx: y.x - o.x, vy: y.y - o.y }
     session ??= { size: [w, h], video: null, videoStart: t, frames: [], taps: [], steps: [], desk }
@@ -175,6 +209,22 @@ function showHands(hands, w) {
   const seen = `${hands.length} of 2 hands seen`
   if ($('hands').textContent !== seen) $('hands').textContent = seen
 }
+function deleteWord() {
+  const count = s => s.split(/\s+/).filter(Boolean).length
+  result = taps.length ? decoder.decode(taps, { context: done() }) : { text: '', words: [] }
+  const n = count(result.text), word = result.text.trim().split(/\s+/).at(-1)
+  if (n) { while (taps.length && count(result.text) >= n) { taps.pop(); result = taps.length ? decoder.decode(taps, { context: done() }) : { text: '', words: [] } }; say(`Deleted "${word}".`) }
+  else {
+    const part = parts.findLast(p => p.text); if (!part) return
+    const last = part.text.trim().split(/\s+/).at(-1); cutWord(part)
+    if (part.reading) part.cut = (part.cut ?? 0) + 1            // the big model is still reading it: cut its answer too
+    const open = queue.find(q => q.part === part)
+    if (open) { open.judged.words.pop(); if (!open.judged.words.length) queue.splice(queue.indexOf(open), 1); showDoubt() }
+    say(`Deleted "${last}".`)
+  }
+  $('caption').textContent = text()
+}
+const cutWord = part => { part.text = part.text.trim().split(/\s+/).slice(0, -1).join(' ') }
 const done = () => parts.map(p => p.text).filter(Boolean).join(' ')
 const text = () => [done(), result.text].filter(Boolean).join(' ')
 const step = t => session?.steps.push({ t, raw: result.raw ?? '', text: text(), words: result.words })
@@ -218,9 +268,9 @@ function review(part, judged) {
 }
 const plain = t => ({ words: t.split(/\s+/).filter(Boolean).map(text => ({ text, sure: true, choices: [] })), gaps: [] })
 // Opened from server.mjs, the page can also ask the Codex CLI and type into other apps. From any other web server it does neither.
-let reader = false
+let reader = false, lens = false
 fetch('can').then(r => r.ok ? r.json() : {}).catch(() => ({})).then(can => {
-  reader = !!can.read; $('astra').closest('label').hidden = !can.read; $('into').closest('label').hidden = !can.type
+  reader = !!can.read; lens = !!can.focus; $('astra').closest('label').hidden = !can.read; $('into').closest('label').hidden = !can.type
 })
 let era = 0, inTurn = Promise.resolve()                 // answers from before "Clear text" are dropped, the others keep the order of typing
 async function closeSentence() {
@@ -229,12 +279,14 @@ async function closeSentence() {
   taps = []; result = { text: '', words: [] }; parts.push(part)
   let judged = plain(part.text)
   if (reader && $('astra').checked && sent.filter(x => x.conf > .15).length > 3) {
-    say('Reading the sentence…')
+    part.reading = true; say('Reading the sentence…')
     try {
       const r = await fetch('read', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taps: sent, before: context, vocabulary: $('vocabulary').value, swapped }) })
       const d = await r.json(); if (!r.ok) throw Error(d.error)
-      if (mine === era) { part.text = d.text; judged = judge(d.text, local, sent); $('caption').textContent = text(); step(now_); say(`Read by ${d.model}. Keep typing.`) }
+      if (mine === era) { part.text = d.text; for (let i = part.cut ?? 0; i > 0; i--) cutWord(part); judged = part.cut ? plain(part.text) : judge(d.text, local, sent); $('caption').textContent = text(); step(now_); say(`Read by ${d.model}. Keep typing.`) }
     } catch (e) { say(`Better reading failed, showing the local text. ${e.message}`) }
+    part.reading = false
+    if (part.cut) judged = plain(part.text)
   }
   await before
   if (mine === era) review(part, judged)
@@ -289,7 +341,7 @@ async function startTraining(desk) {
   practice = { all, at, done: 0, scores: [], phantoms: 0, still: 0, taps: [], finished: [], saveAt: Infinity, desk }
   round = null; mode = 'train'; label(desk ? 'lessons' : 'train', true)
   markStep()
-  say(desk ? 'Type each sentence on the bare desk, then keep your hands still until the next one shows. It learns while you type and saves by itself.'
+  say(desk ? 'Type each sentence on the bare desk, then keep your hands still until the next one shows. The marker walks along. Typed it badly? Wipe to the left with one hand and start the sentence again.'
     : 'Type each sentence on your real keyboard. Typos are fine. It learns while you type and saves by itself.')
   nextSentence()
 }
@@ -301,10 +353,10 @@ function stopTraining() {
   markStep()
   say('Training stopped. Everything is saved in this browser.')
 }
-const newRound = () => ({ desk: !!practice?.desk, frames: [], presses: [], size: [frame.width, frame.height], sentences: 0 })
+const newRound = () => ({ desk: !!practice?.desk, frames: [], presses: [], lines: [], size: [frame.width, frame.height], sentences: 0 })
 function nextSentence() {
   const p = practice, still = p.done > 0 && p.done % STILL_EVERY === 0 && !p.rested
-  p.rested = p.isStill = still; p.typed = ''; p.from = now_; p.firstKey = p.lastKey = 0
+  p.rested = p.isStill = still; p.told = false; p.place = 0; p.typed = ''; p.from = now_; p.firstKey = p.lastKey = 0
   p.text = still ? STILL[p.done / STILL_EVERY % STILL.length | 0] : p.all[p.at++ % p.all.length]
   p.endsAt = still ? now_ + STILL_MS : Infinity
   showPrompt()
@@ -313,6 +365,7 @@ function nextSentence() {
 function finishSentence() {
   const p = practice
   p.finished.push({ typed: p.typed, from: p.firstKey - 60, to: p.lastKey + 60 })
+  round.lines.push({ text: p.text, typed: p.typed, from: p.from, to: p.lastKey, ok: true })           // what was asked for, to measure against later
   p.done++
   if (++round.sentences >= PER_ROUND) p.saveAt = now_ + 700
   nextSentence()
@@ -334,12 +387,24 @@ function deskSentence(t) {
 function skipSentence(why) {
   const p = practice                                      // these moments may be keys, so they must not count as "no key" either
   round?.presses.push(...p.taps.filter(x => x.conf > .15 && x.t > p.from).map(x => ({ t: x.t - detector.lag, char: 'unknown' })))
+  round?.lines.push({ text: p.text, from: p.from, to: now_, ok: false })
   p.taps = []; p.done++; nextSentence(); $('read').hidden = false; $('read').textContent = why
+}
+function startAgain() {
+  const p = practice
+  round?.presses.push(...p.taps.filter(x => x.conf > .15 && x.t > p.from).map(x => ({ t: x.t - detector.lag, char: 'unknown' })))
+  round?.lines.push({ text: p.text, from: p.from, to: now_, ok: false })
+  p.taps = []; p.from = now_; p.place = 0; showPrompt(); $('read').hidden = false; $('read').textContent = 'Wiped. Type this sentence again.'
 }
 function trainFrame(t, hands) {
   const p = practice
   round ??= newRound(); round.frames.push({ t, hands })
-  if (detector) p.taps.push(...detector.push({ t, hands }))
+  if (detector) p.taps.push(...detector.push({ t, hands }).filter(x => x.t > wiped))
+  if (p.desk && !p.isStill) {
+    if (swipe.push({ t, hands }, p.taps.findLast(x => x.conf > .15)?.t)) { wiped = t; return startAgain() }
+    const at = reached(p.taps.filter(x => x.conf >= .05 && x.t > p.from), p.text)
+    if (at !== p.place) { p.place = at; showPrompt() }        // the marker walks along, as on the real keyboard
+  }
   while (p.finished[0] && t > p.finished[0].to + 600) {
     const f = p.finished.shift(), lag = detector?.lag ?? 0
     if (detector && decoder) {
@@ -353,6 +418,11 @@ function trainFrame(t, hands) {
     p.taps = []; showProgress(); nextSentence()
   } else if (p.desk && !p.isStill) deskSentence(t)
   else if (!p.isStill && p.typed.length > p.text.length * .75 && t - p.lastKey > 1500) finishSentence()   // a skipped letter must not block
+  else if (!p.isStill && !p.told && t - Math.max(p.from, p.lastKey) > 7000) {                              // never wait in silence
+    p.told = true; $('read').hidden = false
+    $('read').textContent = p.typed ? 'Stuck? Press Enter for the next sentence.'
+      : 'No key has arrived yet. Click this sentence, then type it on your real keyboard. The bare desk comes in step 3.'
+  }
   if (t > p.saveAt) { p.saveAt = Infinity; saveRound() }
   if ((pendingModel || !detector && model) && !p.finished.length && !p.typed && !p.isStill && !p.taps.some(x => x.conf > .15 && x.t > p.from)) {   // never in the middle of a sentence
     detector = createDetector(model, { threshold: .01 }); p.taps = []; pendingModel = false
@@ -366,7 +436,7 @@ function saveRound() {
 }
 
 function showPrompt() {
-  const el = $('prompt'), n = practice.typed.length, span = (c, s) => Object.assign(document.createElement('span'), { className: c, textContent: s })
+  const el = $('prompt'), n = practice.desk ? practice.place : practice.typed.length, span = (c, s) => Object.assign(document.createElement('span'), { className: c, textContent: s })
   el.hidden = false
   if (practice.isStill) el.replaceChildren(span('next', practice.text))
   else el.replaceChildren(span('done', practice.text.slice(0, n)), span('next', practice.text[n] ?? ''), practice.text.slice(n + 1))
@@ -383,6 +453,7 @@ function onKey(e) {
   if (practice.isStill) { practice.taps = []; nextSentence() }                // typing through a break simply ends it
   round ??= newRound(); round.presses.push({ t: e.timeStamp, char })
   const p = practice; p.firstKey ||= e.timeStamp; p.lastKey = e.timeStamp
+  if (p.told) { p.told = false; $('read').hidden = true }
   if (char === 'backspace') p.typed = p.typed.slice(0, -1)
   else if (char.length === 1) p.typed += char
   if (p.typed.length >= p.text.length || char === 'enter' && p.typed) finishSentence()
@@ -437,6 +508,7 @@ function stopMouse() {
 
 const clear = () => { era++; parts = []; taps = []; result = { text: '', words: [] }; $('caption').textContent = ''; queue = []; showDoubt() }
 $('start').onclick = async () => { await halt(); start() }
+$('focus').onclick = () => holdFocus(true)
 $('camera').onchange = async () => { if (mode === 'off') return; await halt(); start() }
 navigator.mediaDevices?.addEventListener?.('devicechange', () => listCameras())
 const halt = async () => { if (mode === 'train') stopTraining(); if (mode === 'mouse') { pad.close(); stopMouse() } if (mode === 'type') mode = 'idle' }
@@ -451,7 +523,7 @@ $('type').onclick = async e => {
   if (model.size[0] !== frame.width || model.size[1] !== frame.height) return say('The camera picture changed size. Train again.')
   detector = createDetector(model, { threshold: .01 }); session = null; mode = 'type'; $('reset').disabled = $('save').disabled = false
   markStep()
-  say('Type on the desk. The keyboard follows your hands.')
+  say('Type on the desk. The keyboard follows your hands. Wipe to the left with one hand to delete the last word.')
 }
 $('reset').onclick = clear
 $('forget').onclick = async () => {
@@ -495,7 +567,12 @@ $('record').onclick = () => {
 }
 
 addEventListener('keydown', onKey)
-$('prompt').onclick = () => { if (mode === 'train' && practice.desk) skipSentence('Skipped.') }
+$('prompt').tabIndex = -1
+$('prompt').onclick = () => {
+  if (mode !== 'train') return
+  if (practice.desk) skipSentence('Skipped.')
+  else { window.focus(); $('prompt').focus() }            // brings the keys back when the address bar or a menu had them
+}
 addEventListener('pagehide', () => mode === 'train' && saveRound())
 listCameras().catch(() => {})                           // the model of a camera is loaded when that camera starts
 $('vocabulary').value = localStorage.getItem('noboard-words') ?? ''
