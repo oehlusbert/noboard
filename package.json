@@ -1,6 +1,6 @@
 {
   "name": "noboard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Type on your bare desk. A webcam watches your hands, the words appear.",
   "type": "module",
   "private": true,

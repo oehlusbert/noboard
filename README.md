@@ -74,6 +74,10 @@ No framework, no build step, no dependencies to install. `npm test` runs the che
 
 Ideas and reports from other desks are very welcome. The most useful thing to know: your camera, how it is mounted, how long you practised, and what "reads % of your words" says.
 
+## What changed
+
+See the [changelog](CHANGELOG.md).
+
 ## Licence
 
 MIT. Hand tracking by Google (Apache 2.0), sentences by [Tatoeba](https://tatoeba.org) contributors (CC BY 2.0 FR). Details in [THIRD_PARTY.md](THIRD_PARTY.md).
