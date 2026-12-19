@@ -8,3 +8,11 @@ mac/noboard-focus
 mac/noboard-desk
 neural/c920.bin
 neural/c920.json
+.venv/
+trainer/.build/
+trainer/__pycache__/
+trainer/.test-out/
+trainer/watch-state.json
+trainer/watch-state.tmp
+neural/c920.previous.bin
+neural/.c920-*

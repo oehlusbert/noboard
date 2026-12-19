@@ -15,5 +15,5 @@ raw is greedy CTC. Word fields are text, raw, corrected, tapFrom, tapTo, score a
 Ranges index raw characters without taps or approximate detector indices with taps, end exclusive.
 Confidence is aligned word support in the top 12 beams. Score is its log. Neither is calibrated.
 `node neural/test.mjs` runs the frozen keyboard test when the weights and test files are present, and skips otherwise. The factory accepts `desk:false` for keys.
-The trainer is not in this repository yet, and neither are trained weights. Use a weights file only for the camera it was trained on.
+The trainer is in [../trainer](../trainer/README.md). Trained weights are not in this repository. Use a weights file only for the camera it was trained on.
 English counts from Tatoeba contributors, [CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/).

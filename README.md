@@ -41,13 +41,13 @@ One person so far, one desk, one Logitech C920 at 30 pictures a second, about 40
 
 Sentences the lesson could not follow are not in there, so this is a little kind. On a harder set with fast typing and music it was 76 % with Astra. More in [docs/findings.md](docs/findings.md).
 
-**Local reader (new)** is a small neural reader trained on your own typing. The trainer is not in the repository yet, so the choice only shows up when there are weights for your camera. The result so far is one person, one desk: on 28 desk sentences (240 words) it had not seen, it got 209 words right (87.1 %). GPT-6.3 Astra on the same taps got 208 (86.7 %), the earlier local reader 171 (71.3 %).
+**Local reader (new)** is a small neural reader trained on your own typing. Train it on your own Save data with [trainer/](trainer/README.md). The choice only shows up when there are weights for your camera. What we tried and measured on 18 December is in [docs/research-2026-12-18.md](docs/research-2026-12-18.md). The result so far is one person, one desk: on 28 desk sentences (240 words) it had not seen, it got 209 words right (87.1 %). GPT-6.3 Astra, reading the taps detected in the same recordings, got 208 (86.7 %), the earlier tap reader 171 (71.3 %). The new reader reads the hand positions themselves.
 
 With Better reading on, it marks the words it is not sure about. It can still leave a word out without noticing, so read a sentence before you use it. English only, QWERTY or QWERTZ.
 
 ## What leaves your computer
 
-The video never does. Finger positions and practice stay in your browser, and **Forget my practice** deletes them.
+The video never does. Finger positions and practice stay in your browser, and **Forget my practice** deletes them. **Save data** downloads a practice file and the trainer writes weights into `neural/`. Forget my practice does not delete those files. The trainer sends nothing unless you add `--astra`.
 
 **Better reading** is off until you switch it on. It needs the [Codex CLI](https://github.com/openai/codex) signed in on your computer, and sends the list of taps (time, position, finger), the sentences before it and your own word list to OpenAI. It uses your own plan, one small request per sentence. The request gets no tools, so it cannot open your files. While it is on and you are typing on the desk, do not type passwords in view of the camera.
 

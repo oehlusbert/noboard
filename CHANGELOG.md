@@ -2,6 +2,11 @@
 
 What changed in Noboard, newest first.
 
+## 0.3.1 (19 December 2026)
+
+- Trainer for the local reader: `python3 trainer/train.py "practice export.json"` trains it on your own Save data, holds out about one sentence in four as the test and writes the weights the page loads. `trainer/watch.py` trains again after each save. See [trainer/README.md](trainer/README.md).
+- Research notes from 18 December: what was tried, how it was measured, what failed. See [docs/research-2026-12-18.md](docs/research-2026-12-18.md).
+
 ## 0.3.0 (18 December 2026)
 
 - MacBook lid camera: the picture is shown upright, and the keyboard and fingertips are turned back onto it.
