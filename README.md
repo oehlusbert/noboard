@@ -1,6 +1,6 @@
 # Noboard
 
-Type on your bare desk. A normal webcam looks down at your hands, finds the taps and works out the words.
+Type without a keyboard, on your bare desk. A normal webcam looks down at your hands, finds the taps and works out the words. [Try it in Chrome](https://oehlusbert.github.io/noboard/) or read [how well it works](https://oehlusbert.github.io/noboard/measured.html).
 
 ![Two hands typing "Are you still using a keyboard" on an empty desk](docs/demo.gif)
 

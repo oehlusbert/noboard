@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23121a30'/%3E%3Crect x='8' y='18' width='16' height='4' rx='2' fill='%23ffdf58'/%3E%3C/svg%3E">
+<title>Can you type without a keyboard? Measured with a webcam</title>
+<meta name="description" content="Yes, after about 40 minutes of practice. With a webcam above a bare desk, Noboard read 78 % of words right, 87 % with a reader trained on the typist. All numbers and limits.">
+<link rel="canonical" href="https://oehlusbert.github.io/noboard/measured.html">
+<meta property="og:type" content="website"><meta property="og:title" content="Can you type without a keyboard? Measured with a webcam"><meta property="og:description" content="Yes, after about 40 minutes of practice. With a webcam above a bare desk, Noboard read 78 % of words right, 87 % with a reader trained on the typist. All numbers and limits.">
+<meta property="og:url" content="https://oehlusbert.github.io/noboard/measured.html"><meta property="og:image" content="https://oehlusbert.github.io/noboard/docs/share.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="ui/style.css">
+<style>
+  main { max-width: 44rem } h1 { font-size: 2rem; margin: 1.2rem 0 .6rem } h2 { margin: 2rem 0 .5rem; letter-spacing: -.03em }
+  p, li { line-height: 1.6 } table { width: 100%; border-collapse: collapse; background: white; border-radius: 10px }
+  th, td { text-align: left; padding: .6rem .8rem; border-bottom: 1px solid var(--line); vertical-align: top } td + td, th + th { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums }
+  .go { display: inline-flex; align-items: center; min-height: 44px; padding: .6rem 1.1rem; border-radius: 10px; background: var(--signal); color: var(--ink); font-weight: 650; text-decoration: none }
+  img { max-width: 100%; height: auto; border-radius: 14px } a { color: var(--focus) }
+</style>
+<main>
+<a href="./">Noboard</a>
+<h1>Can you type without a keyboard?</h1>
+<p>Yes, after about 40 minutes of practice. With a webcam above a bare desk, Noboard read 78 % of words right, and 87 % with a reader trained on the typist’s own hands. That is one person, one desk and one camera, so your result can differ.</p>
+<p><a class="go" href="./">Try it with your webcam</a></p>
+<p>Free and open source. You need a computer with Chrome, a webcam that looks down at both hands, and a real keyboard for the first minutes.</p>
+<img src="docs/demo.gif" width="600" height="338" loading="lazy" alt="Two hands type on an empty desk. Yellow tags show which key the camera saw.">
+<h2>Words read right</h2>
+<p>Evening of 18 December 2026: 28 desk sentences, 240 words, none of them used for training. All three readers got the same recordings.</p>
+<table>
+<tr><th>Reader</th><th>Words</th><th>Right</th></tr>
+<tr><td>New local reader, trained on the typist’s own hands</td><td>209 of 240</td><td>87.1 %</td></tr>
+<tr><td>GPT-6.3 Astra, reading the detected taps</td><td>208 of 240</td><td>86.7 %</td></tr>
+<tr><td>Earlier local reader</td><td>171 of 240</td><td>71.3 %</td></tr>
+</table>
+<p>One word between the first two is a tie. The new reader has no ready-made weights: you <a href="https://github.com/oehlusbert/noboard/blob/main/trainer/README.md">train it on your own typing</a>. Without that, the page uses the earlier reader.</p>
+<h2>What practice does</h2>
+<p>An earlier test with 23 other desk sentences, 207 words:</p>
+<table>
+<tr><th>Reader and practice</th><th>Right</th></tr>
+<tr><td>Local reader, trained only on a real keyboard</td><td>59 %</td></tr>
+<tr><td>Local reader, after 20 minutes of desk lessons</td><td>78 %</td></tr>
+<tr><td>GPT-6.3 Astra, after the same lessons</td><td>95 %</td></tr>
+</table>
+<p>Sentences the lesson could not follow are not in there, so this is a little kind. On a harder set with fast typing and music it was 76 % with Astra.</p>
+<h2>Where the errors come from</h2>
+<p>Mostly from taps the camera misses. We repaired one kind of error at a time on 3,897 real key presses. Words right went from 63.0 % to 74.5 % with no missed taps, to 71.2 % with perfect positions and to 65.7 % with no false taps. At 30 pictures a second, 5 % of key presses follow the last one within two pictures.</p>
+<h2>What it cannot do</h2>
+<ul>
+<li>It does not work at once. It has to learn your hands, your desk and your camera, which takes about 40 minutes.</li>
+<li>It can leave a word out without noticing. Read a sentence before you use it.</li>
+<li>English only, on QWERTY or QWERTZ. Tested in Chrome on a Mac. Firefox, Safari, Windows and Linux are untested.</li>
+<li>It has not been measured with a second person, desk or camera.</li>
+</ul>
+<h2>What leaves your computer</h2>
+<p>The video never does. The local reader runs in your browser. Better reading with Astra is off until you switch it on, and then sends the list of taps, the sentences before it and your own word list to OpenAI, no pictures.</p>
+<h2>How we measured</h2>
+<p>One typist, a Logitech C920 at 30 pictures a second, December 2026. We count the words that have to be added, removed or replaced. The full notes, with what failed, are in the <a href="https://github.com/oehlusbert/noboard/blob/main/docs/research-2026-12-18.md">research notes</a> and the <a href="https://github.com/oehlusbert/noboard/blob/main/docs/findings.md">findings</a>. If you try it on your desk, <a href="https://github.com/oehlusbert/noboard/issues">tell us</a> your camera, how long you practised and what you got.</p>
+<p><a class="go" href="./">Try it with your webcam</a></p>
+</main>
+</html>
